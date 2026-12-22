@@ -257,6 +257,9 @@ class MahoragaDesktopPet:
         """Each Dharma Wheel turn increases Mahoraga's size by +6.7% with NO upper limit (async, zero lag)!"""
         self.adapt_count += 1
         self.growth_scale *= self.GROWTH_RATE
+        # Immediately tighten pending auto-attack timer as size increases (up to 3x frequency at 300%+)
+        freq_mult = min(3.0, max(1.0, self.growth_scale))
+        self._next_auto_attack = min(self._next_auto_attack, time.perf_counter() + 11.5 / freq_mult)
         new_px = int(self.base_size * self.growth_scale)
         self._request_sprite_rebuild(new_px)
 
@@ -563,7 +566,8 @@ class MahoragaDesktopPet:
                 )
                 is not None
             ):
-                self._next_auto_attack = now + random.uniform(7.5, 11.5)
+                freq_mult = min(3.0, max(1.0, self.growth_scale))
+                self._next_auto_attack = now + random.uniform(7.5, 11.5) / freq_mult
                 if random.random() < 0.55:
                     self.trigger_sword_wave()
                 else:
