@@ -345,8 +345,44 @@ class MahoragaVFXOverlay:
         self._add_effect({"start": time.perf_counter(), "duration": 0.68, "draw": draw})
 
     # ------------------------------------------------------------------
-    # 2. 雙擊：澀谷蝶泳衝鋒氣浪＋碎石衝擊特效 (Scales with Mahoraga's growth_scale!)
+    # 2. 雙擊：蓄力聚能 → 澀谷蝶泳高速衝鋒氣浪＋碎石衝擊特效 (Scales with Mahoraga's growth_scale!)
     # ------------------------------------------------------------------
+    def play_swim_charge(self, x: int, y: int, scale: float = 1.0, duration: float = 0.36) -> None:
+        """Contracting golden-cyan energy gather & ground tremor before high-speed dash."""
+        lx, ly = self._to_local(x, y)
+        sc = max(0.8, min(2.4, scale))
+        rays = [
+            {
+                "ang": (i / 14.0) * math.tau + random.uniform(-0.12, 0.12),
+                "dist": random.uniform(95, 165) * sc,
+                "col": random.choice(["#66F2FF", "#FFE066", "#FFFFFF"]),
+            }
+            for i in range(14)
+        ]
+
+        def draw(t: float, eff: dict) -> None:
+            c = self.canvas
+            p = min(1.0, t / duration)
+            inv = 1.0 - p
+            # Contracting charge ring
+            r_outer = (18 + 115 * inv) * sc
+            c.create_oval(
+                lx - r_outer, ly - r_outer * 0.72, lx + r_outer, ly + r_outer * 0.72,
+                outline="#66F2FF" if int(t * 30) % 2 == 0 else "#FFE066",
+                width=max(2, int(5 * sc * (0.4 + p * 0.8))),
+            )
+            # Inward energy streaks
+            for ry in rays:
+                d_start = ry["dist"] * inv + 16 * sc
+                d_end = max(10 * sc, d_start - 36 * sc)
+                x1 = lx + math.cos(ry["ang"]) * d_start
+                y1 = ly + math.sin(ry["ang"]) * d_start * 0.75
+                x2 = lx + math.cos(ry["ang"]) * d_end
+                y2 = ly + math.sin(ry["ang"]) * d_end * 0.75
+                c.create_line(x1, y1, x2, y2, fill=ry["col"], width=max(2, int(3 * sc)))
+
+        self._add_effect({"start": time.perf_counter(), "duration": duration, "draw": draw})
+
     def play_swim_burst(self, x: int, y: int, scale: float = 1.0) -> None:
         lx, ly = self._to_local(x, y)
         sc = max(0.8, scale)

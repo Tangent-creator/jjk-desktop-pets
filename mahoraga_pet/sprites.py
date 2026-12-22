@@ -108,17 +108,33 @@ def _fit_center_square(rgba: Image.Image, size: int) -> Image.Image:
     return canvas
 
 
-def load_mahoraga_sprites(size: int = 195) -> tuple[dict[str, Image.Image], list[Image.Image]]:
-    """Return (body_sprites_dict, 24_rotated_wheel_frames) scaled to `size`."""
-    sheet_path = os.path.join(ASSETS_DIR, "mahoraga_sheet.jpg")
-    sheet = Image.open(sheet_path).convert("RGB")
-    w, h = sheet.size
-    hw, hh = w // 2, h // 2
+_RAW_CACHE: tuple[Image.Image, Image.Image, Image.Image, Image.Image] | None = None
 
-    idle_raw = _remove_green_bg(sheet.crop((0, 0, hw, hh)))
-    slash_raw = _remove_green_bg(sheet.crop((hw, 0, w, hh)))
-    swim_raw = _remove_green_bg(sheet.crop((0, hh, hw, h)))
-    wheel_raw = _remove_green_bg(sheet.crop((hw, hh, w, h)))
+
+def _crop_tight(rgba: Image.Image) -> Image.Image:
+    bbox = rgba.getbbox()
+    return rgba.crop(bbox) if bbox else rgba
+
+
+def _get_raw_sprites() -> tuple[Image.Image, Image.Image, Image.Image, Image.Image]:
+    """Load and chroma-key the sprite sheet ONCE and cache tight RGBA cutouts in memory."""
+    global _RAW_CACHE
+    if _RAW_CACHE is None:
+        sheet_path = os.path.join(ASSETS_DIR, "mahoraga_sheet.jpg")
+        sheet = Image.open(sheet_path).convert("RGB")
+        w, h = sheet.size
+        hw, hh = w // 2, h // 2
+        idle_raw = _crop_tight(_remove_green_bg(sheet.crop((0, 0, hw, hh))))
+        slash_raw = _crop_tight(_remove_green_bg(sheet.crop((hw, 0, w, hh))))
+        swim_raw = _crop_tight(_remove_green_bg(sheet.crop((0, hh, hw, h))))
+        wheel_raw = _crop_tight(_remove_green_bg(sheet.crop((hw, hh, w, h))))
+        _RAW_CACHE = (idle_raw, slash_raw, swim_raw, wheel_raw)
+    return _RAW_CACHE
+
+
+def load_mahoraga_sprites(size: int = 195) -> tuple[dict[str, Image.Image], list[Image.Image]]:
+    """Return (body_sprites_dict, 6_rotated_wheel_frames) scaled to `size` (fast cached resize)."""
+    idle_raw, slash_raw, swim_raw, wheel_raw = _get_raw_sprites()
 
     tw = int(size * 1.18)
     th = size
@@ -142,12 +158,13 @@ def load_mahoraga_sprites(size: int = 195) -> tuple[dict[str, Image.Image], list
         "swim_l": _to_chroma(swim_l),
     }
 
-    # Pre-render 24 rotated Dharma Wheel frames (every 15 degrees) for silky-smooth propeller spin!
+    # Dharma Wheel has 8-fold (45 deg) symmetry: 6 frames across 0..45 deg (every 7.5 deg)
+    # is 2x smoother AND 4x faster to rebuild when growing!
     wheel_sz = max(44, int(size * 0.42))
     wheel_sq = _fit_center_square(wheel_raw, wheel_sz)
     wheel_frames = [
         _to_chroma(wheel_sq.rotate(-deg, resample=Image.Resampling.NEAREST, expand=False), alpha_threshold=100)
-        for deg in range(0, 360, 15)
+        for deg in (0.0, 7.5, 15.0, 22.5, 30.0, 37.5)
     ]
 
     return bodies, wheel_frames
@@ -155,10 +172,7 @@ def load_mahoraga_sprites(size: int = 195) -> tuple[dict[str, Image.Image], list
 
 def load_death_wheel_frames(size: int = 92) -> list[Image.Image]:
     """Load 24 rotated Dharma Wheel frames for Mahoraga's rolling-wheel death animation."""
-    sheet_path = os.path.join(ASSETS_DIR, "mahoraga_sheet.jpg")
-    sheet = Image.open(sheet_path).convert("RGB")
-    w, h = sheet.size
-    wheel_raw = _remove_green_bg(sheet.crop((w // 2, h // 2, w, h)))
+    _, _, _, wheel_raw = _get_raw_sprites()
     wheel_sq = _fit_center_square(wheel_raw, size)
     return [
         _to_chroma(wheel_sq.rotate(-deg, resample=Image.Resampling.NEAREST, expand=False), alpha_threshold=100)

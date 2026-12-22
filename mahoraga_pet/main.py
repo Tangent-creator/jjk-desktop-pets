@@ -17,6 +17,7 @@ import math
 import os
 import random
 import sys
+import threading
 import time
 import tkinter as tk
 import webbrowser
@@ -73,6 +74,8 @@ class MahoragaDesktopPet:
 
         self.sprites: dict[str, ImageTk.PhotoImage] = {}
         self.wheel_frames: list[ImageTk.PhotoImage] = []
+        self._rebuilding_sprites = False
+        self._pending_rebuild_size: int | None = None
         self.canvas = tk.Canvas(
             self.root,
             bg=CHROMA_KEY_HEX,
@@ -115,9 +118,12 @@ class MahoragaDesktopPet:
         self._propeller_accum_deg = 0.0
         self._propeller_tier = 0  # 0=off, 1=slow, 2=med, 3=fast
 
-        # Freestyle / Butterfly-Stroke charge state
+        # Freestyle / Butterfly-Stroke charge & high-speed dash state
         self._swim_target: tuple[int, int] | None = None
         self._swim_target_info: tuple[str, str] | None = None
+        self._swim_charge_until = 0.0
+        self._swim_launched = False
+        self._swim_speed = 72.0
         self._swim_deadline = 0.0
         self._swim_splash_tick = 0
         self._vel_x = 0.0
@@ -189,11 +195,12 @@ class MahoragaDesktopPet:
         except Exception:
             pass
 
-    def _rebuild_sprites(self, size: int) -> None:
+    def _apply_rebuilt_sprites(self, bodies: dict, wheels: list) -> None:
+        if self.dead:
+            return
         old_bottom = (self.y + self.win_h) if hasattr(self, "win_h") else None
         old_cx = (self.x + self.win_w // 2) if hasattr(self, "win_w") else None
 
-        bodies, wheels = load_mahoraga_sprites(size)
         self.sprites = {k: ImageTk.PhotoImage(v) for k, v in bodies.items()}
         self.wheel_frames = [ImageTk.PhotoImage(w) for w in wheels]
         sample = next(iter(bodies.values()))
@@ -212,12 +219,45 @@ class MahoragaDesktopPet:
             self.y = max(self.vy - max(0, self.win_h - self.sh), min(max_y, old_bottom - self.win_h))
             self.root.geometry(f"{self.win_w}x{self.win_h}+{self.x}+{self.y}")
 
+    def _rebuild_sprites(self, size: int) -> None:
+        bodies, wheels = load_mahoraga_sprites(size)
+        self._apply_rebuilt_sprites(bodies, wheels)
+
+    def _request_sprite_rebuild(self, size: int) -> None:
+        """Rebuild scaled sprites on a background thread so wheel turns NEVER stutter or block actions."""
+        if self._rebuilding_sprites:
+            self._pending_rebuild_size = size
+            return
+        self._rebuilding_sprites = True
+
+        def _worker(target_px: int) -> None:
+            try:
+                bodies, wheels = load_mahoraga_sprites(target_px)
+            except Exception:
+                bodies, wheels = None, None
+
+            def _finish() -> None:
+                self._rebuilding_sprites = False
+                if bodies is not None and wheels is not None and not self.dead:
+                    self._apply_rebuilt_sprites(bodies, wheels)
+                nxt = self._pending_rebuild_size
+                self._pending_rebuild_size = None
+                if nxt is not None and not self.dead:
+                    self._request_sprite_rebuild(nxt)
+
+            try:
+                self.root.after(0, _finish)
+            except Exception:
+                self._rebuilding_sprites = False
+
+        threading.Thread(target=_worker, args=(size,), daemon=True).start()
+
     def _grow_adaptation(self) -> None:
-        """Each Dharma Wheel turn increases Mahoraga's size by +6.7% with NO upper limit!"""
+        """Each Dharma Wheel turn increases Mahoraga's size by +6.7% with NO upper limit (async, zero lag)!"""
         self.adapt_count += 1
         self.growth_scale *= self.GROWTH_RATE
         new_px = int(self.base_size * self.growth_scale)
-        self._rebuild_sprites(new_px)
+        self._request_sprite_rebuild(new_px)
 
     def _build_menu(self) -> None:
         self.menu = tk.Menu(self.root, tearoff=0)
@@ -307,8 +347,6 @@ class MahoragaDesktopPet:
         self._win_start_y = self.y
         self._dragging = False
         self._long_press_fired = False
-        self._walk_target_x = None
-        self._swim_target = None
         self._cancel_job("_long_press_job")
         self._long_press_job = self.root.after(self.LONG_PRESS_MS, self._start_propeller_long_press)
 
@@ -331,6 +369,8 @@ class MahoragaDesktopPet:
         dy = event.y_root - self._press_y
         if not self._dragging and math.hypot(dx, dy) >= self.DRAG_THRESHOLD_PX:
             self._dragging = True
+            self._walk_target_x = None
+            self._swim_target = None
             self._cancel_job("_long_press_job")
             self._cancel_job("_single_click_job")
             if self._propeller_held:
@@ -425,14 +465,18 @@ class MahoragaDesktopPet:
             return
         cx, cy = self._center_screen()
         t_id, t_kind, tx, ty = self._find_target()
+        now = time.perf_counter()
         self._walk_target_x = None
         self._swim_target = (tx, ty)
         self._swim_target_info = (t_id, t_kind) if (t_id and t_kind) else None
-        self._swim_deadline = time.perf_counter() + 2.2
+        self._swim_charge_until = now + 0.36
+        self._swim_launched = False
+        self._swim_speed = 72.0
+        self._swim_deadline = now + 1.85
         self.state = "swim_l" if tx < cx else "swim_r"
-        lbl = f"蝶泳衝鋒！碾碎{'五條悟' if t_kind == 'gojo' else '宿儺'}！" if t_id else "澀谷蝶泳衝鋒！！"
-        self._say(lbl, duration=2.2, color="#66F2FF")
-        self.sound.play("swim")
+        lbl = f"蓄力突進！鎖定{'五條悟' if t_kind == 'gojo' else '宿儺'}！" if t_id else "蓄力・高速蝶泳突進！！"
+        self._say(lbl, duration=1.8, color="#66F2FF")
+        self.vfx.play_swim_charge(cx, cy, scale=self.growth_scale, duration=0.36)
 
     def trigger_death(self, cause: str = "ultimate") -> None:
         if self.dead:
@@ -591,37 +635,56 @@ class MahoragaDesktopPet:
             self._vel_x = 0.0
             self._vel_y = 0.0
 
-        # ---- 2. Shibuya Butterfly-Stroke Charge toward target (with edge-clamp & timeout guard!) ----
+        # ---- 2. Charge-up -> High-Speed Butterfly-Stroke Dash toward target! ----
         if self._swim_target is not None and not self._dragging:
-            tx, ty = self._swim_target
             cx, cy = self._center_screen()
-            dx, dy = tx - cx, ty - cy
-            dist = math.hypot(dx, dy)
-            reach = max(72, int(self.win_w * 0.34))
-            if dist <= reach or now >= self._swim_deadline:
-                t_hit = self._swim_target_info
-                self._swim_target = None
-                self._swim_target_info = None
-                self.state = "idle"
-                self.vfx.play_swim_burst(tx, ty, scale=self.growth_scale)
-                if t_hit:
-                    self._on_hit_target(t_hit[0], t_hit[1])
-                self.trigger_sword_wave()
+            if now < self._swim_charge_until:
+                # Phase 2A: Brief crouch & power-gathering charge before explosive dash!
+                tx, ty = self._swim_target
+                self.state = "swim_l" if tx < cx else "swim_r"
             else:
-                speed = 19.0
-                old_x, old_y = self.x, self.y
-                max_x = max(self.vx, self.vx + self.sw - self.win_w)
-                max_y = max(self.vy, self.vy + self.sh - self.win_h)
-                self.x = int(max(self.vx - max(0, self.win_w - self.sw), min(max_x, self.x + (dx / dist) * speed)))
-                self.y = int(max(self.vy - max(0, self.win_h - self.sh), min(max_y, self.y + (dy / dist) * speed)))
-                self.root.geometry(f"+{self.x}+{self.y}")
-                if self.x == old_x and self.y == old_y:
-                    # Hit screen boundary -> finish charge cleanly instead of getting stuck!
-                    self._swim_deadline = now
-                self.state = "swim_l" if dx < 0 else "swim_r"
-                self._swim_splash_tick += 1
-                if self._swim_splash_tick % 3 == 0:
+                if not self._swim_launched:
+                    self._swim_launched = True
+                    # Re-lock onto live target position right as we launch!
+                    if self._swim_target_info is not None:
+                        t_id, t_kind, ltx, lty = self._find_target()
+                        if t_id is not None:
+                            self._swim_target = (ltx, lty)
+                            self._swim_target_info = (t_id, t_kind)
+                    self.sound.play("swim")
                     self.vfx.play_swim_burst(cx, cy, scale=self.growth_scale)
+
+                tx, ty = self._swim_target
+                dx, dy = tx - cx, ty - cy
+                dist = math.hypot(dx, dy)
+                reach = max(78, int(self.win_w * 0.36))
+                if dist <= reach or now >= self._swim_deadline:
+                    t_hit = self._swim_target_info
+                    self._swim_target = None
+                    self._swim_target_info = None
+                    self._swim_launched = False
+                    self.state = "idle"
+                    self.vfx.play_swim_burst(tx, ty, scale=self.growth_scale)
+                    if t_hit:
+                        self._on_hit_target(t_hit[0], t_hit[1])
+                    self.trigger_sword_wave()
+                else:
+                    # Explosive accelerating dash (72 -> 112 px/frame)!
+                    self._swim_speed = min(112.0, self._swim_speed + 6.0)
+                    step = min(dist, self._swim_speed)
+                    old_x, old_y = self.x, self.y
+                    max_x = max(self.vx, self.vx + self.sw - self.win_w)
+                    max_y = max(self.vy, self.vy + self.sh - self.win_h)
+                    self.x = int(max(self.vx - max(0, self.win_w - self.sw), min(max_x, self.x + (dx / dist) * step)))
+                    self.y = int(max(self.vy - max(0, self.win_h - self.sh), min(max_y, self.y + (dy / dist) * step)))
+                    self.root.geometry(f"+{self.x}+{self.y}")
+                    if self.x == old_x and self.y == old_y:
+                        # Hit screen boundary -> finish charge cleanly instead of getting stuck!
+                        self._swim_deadline = now
+                    self.state = "swim_l" if dx < 0 else "swim_r"
+                    self._swim_splash_tick += 1
+                    if self._swim_splash_tick % 2 == 0:
+                        self.vfx.play_swim_burst(cx, cy, scale=self.growth_scale)
 
         # ---- 3. Autonomous Wandering across all monitors ----
         elif (
@@ -647,12 +710,18 @@ class MahoragaDesktopPet:
 
         # ---- 4. Render Body + Rotating Golden Dharma Wheel + Speech Bubble ----
         bob_y = 0
+        shake_x = 0
         if self.state in ("slash_r", "slash_l"):
             frame_key = self.state
             bob_y = int(math.sin(self._anim_tick * 0.5) * 2)
         elif self.state in ("swim_r", "swim_l"):
             frame_key = self.state
-            bob_y = int(math.sin(self._anim_tick * 0.7) * 6)
+            if self._swim_target is not None and now < self._swim_charge_until:
+                # Charging crouch & high-tension vibration!
+                bob_y = 10 + (2 if self._anim_tick % 2 == 0 else -2)
+                shake_x = 6 if self._anim_tick % 2 == 0 else -6
+            else:
+                bob_y = int(math.sin(self._anim_tick * 1.1) * 5)
         elif self.state == "walk":
             frame_key = "walk_1" if (self._anim_tick // 7) % 2 == 0 else "walk_2"
             bob_y = -abs(int(math.sin(self._anim_tick * 0.4) * 5))
@@ -664,13 +733,14 @@ class MahoragaDesktopPet:
         c.delete("all")
 
         # Floating rotating Golden Dharma Wheel above Mahoraga's head!
-        w_idx = int((self.wheel_angle % 360.0) // 15) % len(self.wheel_frames)
-        wheel_x = self.win_w // 2
+        n_wf = len(self.wheel_frames)
+        w_idx = int(((self.wheel_angle % 45.0) / 45.0) * n_wf) % n_wf
+        wheel_x = self.win_w // 2 + shake_x
         wheel_y = self.pad_top - int(self.wheel_sz * 0.18) + bob_y
         c.create_image(wheel_x, wheel_y, image=self.wheel_frames[w_idx], anchor="center")
 
         # Mahoraga body sprite
-        c.create_image(self.win_w // 2, self.pad_top + bob_y, image=self.sprites[frame_key], anchor="n")
+        c.create_image(self.win_w // 2 + shake_x, self.pad_top + bob_y, image=self.sprites[frame_key], anchor="n")
 
         # Speech bubble at top
         if self.speech_text and now < self.speech_until:
