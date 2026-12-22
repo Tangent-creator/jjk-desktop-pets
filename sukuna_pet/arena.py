@@ -22,6 +22,7 @@ import webbrowser
 
 ARENA_FILE = os.path.join(tempfile.gettempdir(), "jjk_pet_arena.json")
 YUAI_QUERY = "雨愛 DJ版"
+YUAI_SIFENG_QUERY = "雨愛 司鳳版"
 
 _EVENT_SEQ = itertools.count(1)
 _STALE_INSTANCE_SEC = 6.0
@@ -46,9 +47,11 @@ def get_virtual_screen(root) -> tuple[int, int, int, int]:
 
 
 def open_yuai_dj_youtube() -> None:
-    """Search YouTube for '雨愛 DJ版' and open the top matching video to auto-play."""
+    """Search YouTube for '雨愛 DJ版' (75%) or '雨愛 司鳳版' (25%) and auto-play the top match."""
+    query = YUAI_SIFENG_QUERY if random.random() < 0.25 else YUAI_QUERY
+
     def _worker() -> None:
-        search_url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote(YUAI_QUERY)
+        search_url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote(query)
         try:
             req = urllib.request.Request(
                 search_url,
