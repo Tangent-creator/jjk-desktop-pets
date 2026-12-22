@@ -484,11 +484,16 @@ class GojoVFXOverlay:
         on_complete: Callable[[], None],
         is_clash: bool = False,
         gojo_wins_clash: bool = True,
+        clash_center: tuple[int, int] | None = None,
     ) -> Callable[[str], None]:
-        """Pure holdable Unlimited Void, or Left-Side Domain Clash pushing against Malevolent Shrine."""
+        """Pure holdable Unlimited Void, or Center-Overlapping Domain Clash at midpoint between both pets."""
         origin_x, origin_y = self._to_local(origin_x, origin_y)
-        cx = -self.vx + self.pw // 2
-        cy = -self.vy + self.ph // 2
+        if clash_center is not None:
+            cx, cy = self._to_local(*clash_center)
+            cy = max(int(self.sh * 0.34), min(int(self.sh * 0.62), cy))
+        else:
+            cx = max(320, min(self.sw - 320, origin_x))
+            cy = self.sh // 2
 
         stars = [
             {

@@ -177,10 +177,15 @@ class ArenaLink:
         clash_id = f"{self.name}_{int(now * 1000)}"
         # Exact 4:6 odds -> Gojo 40%, Sukuna 60%
         winner = "gojo" if random.random() < 0.40 else "sukuna"
+        me_info = data.get(self.name) if isinstance(data.get(self.name), dict) else other_info
+        mid_x = (int(me_info.get("x", other_info["x"])) + int(other_info["x"])) // 2
+        mid_y = (int(me_info.get("y", other_info["y"])) + int(other_info["y"])) // 2
         clash = {
             "id": clash_id,
             "initiator": self.name,
             "winner": winner,
+            "mid_x": mid_x,
+            "mid_y": mid_y,
             "ts": now,
             "resolve_at": now + clash_duration,
         }

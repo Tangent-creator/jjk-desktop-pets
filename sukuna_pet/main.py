@@ -492,8 +492,10 @@ class SukunaDesktopPet:
                 elif not is_clash:
                     self._say("呵，無趣。", duration=1.8, color="#FF5C77")
 
+        clash_center = (int(clash["mid_x"]), int(clash["mid_y"])) if (is_clash and "mid_x" in clash) else None
         self._domain_release_cb = self.vfx.play_domain_and_fuga(
-            cx, cy, on_phase=on_phase, on_complete=on_done, is_clash=is_clash, sukuna_wins_clash=sukuna_wins
+            cx, cy, on_phase=on_phase, on_complete=on_done,
+            is_clash=is_clash, sukuna_wins_clash=sukuna_wins, clash_center=clash_center,
         )
 
         if is_clash and clash is not None:

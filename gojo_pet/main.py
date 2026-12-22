@@ -480,8 +480,10 @@ class GojoDesktopPet:
                     self._say("就這？", duration=1.6, color="#33E6FF")
 
         gojo_wins = bool(is_clash and clash.get("winner") == "gojo")
+        clash_center = (int(clash["mid_x"]), int(clash["mid_y"])) if (is_clash and "mid_x" in clash) else None
         self._void_release_cb = self.vfx.play_void(
-            cx, cy, on_phase=on_phase, on_complete=on_done, is_clash=is_clash, gojo_wins_clash=gojo_wins
+            cx, cy, on_phase=on_phase, on_complete=on_done,
+            is_clash=is_clash, gojo_wins_clash=gojo_wins, clash_center=clash_center,
         )
 
         if is_clash and clash is not None:

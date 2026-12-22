@@ -413,6 +413,7 @@ class VFXOverlay:
         on_complete: Callable[[], None],
         is_clash: bool = False,
         sukuna_wins_clash: bool = True,
+        clash_center: tuple[int, int] | None = None,
     ) -> Callable[[bool], None]:
         """
         Holdable 5-Stage Cinematic Domain Expansion:
@@ -423,11 +424,15 @@ class VFXOverlay:
         Returns a release() callback to trigger the 竈・開 finale.
         """
         origin_x, origin_y = self._to_local(origin_x, origin_y)
-        cx_screen = -self.vx + self.pw // 2
-        cy_screen = -self.vy + self.ph // 2
+        if clash_center is not None:
+            cx_screen, cy_screen = self._to_local(*clash_center)
+            cy_screen = max(int(self.sh * 0.34), min(int(self.sh * 0.62), cy_screen))
+        else:
+            cx_screen = max(340, min(self.sw - 340, origin_x))
+            cy_screen = self.sh // 2
 
         shrine_x = cx_screen
-        shrine_target_y = int(-self.vy + self.ph * 0.56)
+        shrine_target_y = min(int(self.sh * 0.64), cy_screen + 40)
 
         bolts = []
         for _ in range(14):
