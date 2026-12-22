@@ -204,11 +204,6 @@ class VFXOverlay:
     # 1. 單擊：解 (Dismantle) — Aimed pixel-art razor slashes flying to (target_x, target_y)
     # ------------------------------------------------------------------
     def _to_local(self, x: int, y: int) -> tuple[int, int]:
-        if self._visible:
-            try:
-                return x - self.canvas.winfo_rootx(), y - self.canvas.winfo_rooty()
-            except Exception:
-                pass
         return x - self.vx, y - self.vy
 
     def _monitor_center_local(self, global_x: int, global_y: int) -> tuple[int, int]:
