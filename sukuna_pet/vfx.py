@@ -11,6 +11,7 @@ from typing import Callable
 
 from PIL import ImageTk
 
+from arena import get_virtual_screen
 from sprites import CHROMA_KEY_HEX, load_finger_image, load_shrine_image
 
 
@@ -51,15 +52,16 @@ class VFXOverlay:
     def __init__(self, root: tk.Tk, on_raise_pet: Callable[[], None]) -> None:
         self.root = root
         self.on_raise_pet = on_raise_pet
-        self.sw = root.winfo_screenwidth()
-        self.sh = root.winfo_screenheight()
+        self.pw = root.winfo_screenwidth()
+        self.ph = root.winfo_screenheight()
+        self.vx, self.vy, self.sw, self.sh = get_virtual_screen(root)
 
         self.win = tk.Toplevel(root)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.attributes("-transparentcolor", CHROMA_KEY_HEX)
         self.win.configure(bg=CHROMA_KEY_HEX)
-        self.win.geometry(f"{self.sw}x{self.sh}+0+0")
+        self.win.geometry(f"{self.sw}x{self.sh}+{self.vx}+{self.vy}")
 
         self.canvas = tk.Canvas(
             self.win,
@@ -73,8 +75,8 @@ class VFXOverlay:
         _make_clickthrough(self.win)
         self.win.withdraw()
 
-        # Massive pixel-art Malevolent Shrine
-        shrine_w = min(680, int(self.sw * 0.45))
+        # Massive pixel-art Malevolent Shrine (sized to primary monitor)
+        shrine_w = min(680, int(self.pw * 0.45))
         shrine_h = int(shrine_w * 0.88)
         shrine_pil = load_shrine_image(shrine_w, shrine_h)
         self._shrine_photo = ImageTk.PhotoImage(shrine_pil)
@@ -98,7 +100,7 @@ class VFXOverlay:
         self._aim_state = {"mode": mode, "ox": ox, "oy": oy, "mx": mx, "my": my}
         if not self._visible:
             self.win.deiconify()
-            self.win.geometry(f"{self.sw}x{self.sh}+0+0")
+            self.win.geometry(f"{self.sw}x{self.sh}+{self.vx}+{self.vy}")
             self.win.attributes("-topmost", True)
             self.win.attributes("-transparentcolor", CHROMA_KEY_HEX)
             _make_clickthrough(self.win)
@@ -113,7 +115,7 @@ class VFXOverlay:
         self._active_effects.append(eff)
         if not self._visible:
             self.win.deiconify()
-            self.win.geometry(f"{self.sw}x{self.sh}+0+0")
+            self.win.geometry(f"{self.sw}x{self.sh}+{self.vx}+{self.vy}")
             self.win.attributes("-topmost", True)
             self.win.attributes("-transparentcolor", CHROMA_KEY_HEX)
             _make_clickthrough(self.win)
@@ -201,11 +203,17 @@ class VFXOverlay:
     # ------------------------------------------------------------------
     # 1. 單擊：解 (Dismantle) — Aimed pixel-art razor slashes flying to (target_x, target_y)
     # ------------------------------------------------------------------
+    def _to_local(self, x: int, y: int) -> tuple[int, int]:
+        return x - self.vx, y - self.vy
+
     def play_dismantle(self, origin_x: int, origin_y: int, target_x: int | None = None, target_y: int | None = None) -> None:
+        origin_x, origin_y = self._to_local(origin_x, origin_y)
         if target_x is None or target_y is None:
             direction = -1 if origin_x > self.sw * 0.55 else 1
             target_x = origin_x + direction * 420
             target_y = origin_y + random.randint(-80, 80)
+        else:
+            target_x, target_y = self._to_local(target_x, target_y)
 
         dx_t = target_x - origin_x
         dy_t = target_y - origin_y
@@ -302,11 +310,12 @@ class VFXOverlay:
     # 2. 雙擊：捌 (Cleave) — Intersecting pixel spiderweb grid right on (target_x, target_y)
     # ------------------------------------------------------------------
     def play_cleave(self, origin_x: int, origin_y: int, target_x: int | None = None, target_y: int | None = None) -> None:
+        origin_x, origin_y = self._to_local(origin_x, origin_y)
         if target_x is None or target_y is None:
             tx = int(origin_x + (self.sw * 0.5 - origin_x) * 0.45)
             ty = int(origin_y + (self.sh * 0.5 - origin_y) * 0.35)
         else:
-            tx, ty = target_x, target_y
+            tx, ty = self._to_local(target_x, target_y)
         tx = max(120, min(self.sw - 120, tx))
         ty = max(120, min(self.sh - 120, ty))
 
@@ -410,11 +419,12 @@ class VFXOverlay:
                         -> Stage 5 (Colossal pixel thermobaric fire pillar + embers + clean exit).
         Returns a release() callback to trigger the 竈・開 finale.
         """
-        cx_screen = self.sw // 2
-        cy_screen = self.sh // 2
+        origin_x, origin_y = self._to_local(origin_x, origin_y)
+        cx_screen = -self.vx + self.pw // 2
+        cy_screen = -self.vy + self.ph // 2
 
         shrine_x = cx_screen
-        shrine_target_y = int(self.sh * 0.56)
+        shrine_target_y = int(-self.vy + self.ph * 0.56)
 
         bolts = []
         for _ in range(14):
@@ -798,10 +808,13 @@ class VFXOverlay:
         on_phase: Callable[[str], None] | None = None,
         on_complete: Callable[[], None] | None = None,
     ) -> None:
-        cx = self.sw // 2
-        cy = self.sh // 2
-        cut_cx = target_x if target_x is not None else cx
-        cut_cy = target_y if target_y is not None else cy
+        origin_x, origin_y = self._to_local(origin_x, origin_y)
+        cx = -self.vx + self.pw // 2
+        cy = -self.vy + self.ph // 2
+        if target_x is not None and target_y is not None:
+            cut_cx, cut_cy = self._to_local(target_x, target_y)
+        else:
+            cut_cx, cut_cy = cx, cy
 
         chants = [
             (0.08, "龍  鱗", "#FF4D6D", "chant_1"),
@@ -914,6 +927,7 @@ class VFXOverlay:
     # 5. 宿坨點擊彩蛋：吐出宿儺的手指！
     # ------------------------------------------------------------------
     def play_finger_spit(self, ox: int, oy: int) -> None:
+        ox, oy = self._to_local(ox, oy)
         vx = random.choice([-1, 1]) * random.uniform(160, 340)
         vy = random.uniform(-420, -280)
         floor_y = min(self.sh - 45, oy + 75)

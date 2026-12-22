@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import random
@@ -15,6 +16,21 @@ import webbrowser
 
 ARENA_FILE = os.path.join(tempfile.gettempdir(), "jjk_pet_arena.json")
 YUAI_QUERY = "雨愛 DJ版"
+
+
+def get_virtual_screen(root) -> tuple[int, int, int, int]:
+    """Return (vx, vy, vw, vh) spanning all connected monitors on Windows."""
+    try:
+        u32 = ctypes.windll.user32
+        vx = u32.GetSystemMetrics(76)  # SM_XVIRTUALSCREEN
+        vy = u32.GetSystemMetrics(77)  # SM_YVIRTUALSCREEN
+        vw = u32.GetSystemMetrics(78)  # SM_CXVIRTUALSCREEN
+        vh = u32.GetSystemMetrics(79)  # SM_CYVIRTUALSCREEN
+        if vw > 0 and vh > 0:
+            return vx, vy, vw, vh
+    except Exception:
+        pass
+    return 0, 0, root.winfo_screenwidth(), root.winfo_screenheight()
 
 
 def open_yuai_dj_youtube() -> None:

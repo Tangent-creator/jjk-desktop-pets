@@ -19,7 +19,7 @@ import tkinter as tk
 import webbrowser
 from PIL import ImageTk
 
-from arena import ArenaLink, open_yuai_dj_youtube
+from arena import ArenaLink, get_virtual_screen, open_yuai_dj_youtube
 from sound import CUSTOM_DIR, SoundBank
 from sprites import CHROMA_KEY_HEX, load_sukuna_sprites
 from vfx import VFXOverlay
@@ -51,8 +51,9 @@ class SukunaDesktopPet:
         self.root.attributes("-transparentcolor", CHROMA_KEY_HEX)
         self.root.configure(bg=CHROMA_KEY_HEX)
 
-        self.sw = self.root.winfo_screenwidth()
-        self.sh = self.root.winfo_screenheight()
+        self.pw = self.root.winfo_screenwidth()
+        self.ph = self.root.winfo_screenheight()
+        self.vx, self.vy, self.sw, self.sh = get_virtual_screen(self.root)
 
         self.pet_size = 185
         self.pad_top = 48  # Space for speech bubble above Sukuna's head
@@ -70,9 +71,9 @@ class SukunaDesktopPet:
 
         self._rebuild_sprites(self.pet_size)
 
-        # Initial placement: bottom-right area of screen
-        self.x = int(self.sw - self.win_w - 80)
-        self.y = int(self.sh - self.win_h - 60)
+        # Initial placement: bottom-right area of primary monitor
+        self.x = int(self.pw - self.win_w - 80)
+        self.y = int(self.ph - self.win_h - 60)
         self.root.geometry(f"{self.win_w}x{self.win_h}+{self.x}+{self.y}")
 
         # Audio & Fullscreen VFX Overlay
@@ -152,8 +153,8 @@ class SukunaDesktopPet:
         self.win_h = self.sprite_h + self.pad_top + 14
         self.canvas.configure(width=self.win_w, height=self.win_h)
         if hasattr(self, "x"):
-            self.x = max(0, min(self.sw - self.win_w, self.x))
-            self.y = max(0, min(self.sh - self.win_h, self.y))
+            self.x = max(self.vx, min(self.vx + self.sw - self.win_w, self.x))
+            self.y = max(self.vy, min(self.vy + self.sh - self.win_h, self.y))
             self.root.geometry(f"{self.win_w}x{self.win_h}+{self.x}+{self.y}")
 
     def _build_menu(self) -> None:
@@ -282,8 +283,8 @@ class SukunaDesktopPet:
                 self.state = "idle"
 
         if self._dragging:
-            self.x = max(-20, min(self.sw - self.win_w + 20, self._win_start_x + dx))
-            self.y = max(-20, min(self.sh - self.win_h + 20, self._win_start_y + dy))
+            self.x = max(self.vx - 20, min(self.vx + self.sw - self.win_w + 20, self._win_start_x + dx))
+            self.y = max(self.vy - 20, min(self.vy + self.sh - self.win_h + 20, self._win_start_y + dy))
             self.root.geometry(f"+{self.x}+{self.y}")
 
     def _on_release(self, event: tk.Event) -> None:
@@ -331,8 +332,8 @@ class SukunaDesktopPet:
         self._pose_reset_job = self.root.after(delay_ms, _reset)
 
     def _random_target(self, margin_x: int = 180, margin_y: int = 160) -> tuple[int, int]:
-        tx = random.randint(margin_x, max(margin_x + 10, self.sw - margin_x))
-        ty = random.randint(margin_y, max(margin_y + 10, self.sh - margin_y))
+        tx = random.randint(self.vx + margin_x, max(self.vx + margin_x + 10, self.vx + self.sw - margin_x))
+        ty = random.randint(self.vy + margin_y, max(self.vy + margin_y + 10, self.vy + self.sh - margin_y))
         return tx, ty
 
     def trigger_dismantle(self, target: tuple[int, int] | None = None, quote: str = "「解」") -> None:
@@ -544,10 +545,10 @@ class SukunaDesktopPet:
         self._anim_tick += 1
         self._tick_arena(now)
 
-        # Apply damped pull (蒼) / knockback (赫) slide physics
+        # Apply damped pull (蒼) / knockback (赫) slide physics across all monitors
         if (abs(self._vel_x) > 0.4 or abs(self._vel_y) > 0.4) and not self._dragging:
-            self.x = int(max(10, min(self.sw - self.win_w - 10, self.x + self._vel_x)))
-            self.y = int(max(10, min(self.sh - self.win_h - 10, self.y + self._vel_y)))
+            self.x = int(max(self.vx + 10, min(self.vx + self.sw - self.win_w - 10, self.x + self._vel_x)))
+            self.y = int(max(self.vy + 10, min(self.vy + self.sh - self.win_h - 10, self.y + self._vel_y)))
             self.root.geometry(f"+{self.x}+{self.y}")
             self._vel_x *= 0.80
             self._vel_y *= 0.80
@@ -555,7 +556,7 @@ class SukunaDesktopPet:
             self._vel_x = 0.0
             self._vel_y = 0.0
 
-        # Autonomous wandering when idle
+        # Autonomous wandering across ALL monitors when idle
         if (
             self.wander_var.get()
             and not self.busy
@@ -565,7 +566,9 @@ class SukunaDesktopPet:
         ):
             if self._walk_target_x is None and now >= self._next_wander:
                 margin = 60
-                self._walk_target_x = random.randint(margin, max(margin + 10, self.sw - self.win_w - margin))
+                self._walk_target_x = random.randint(
+                    self.vx + margin, max(self.vx + margin + 10, self.vx + self.sw - self.win_w - margin)
+                )
                 self.state = "walk"
             elif self._walk_target_x is not None:
                 diff = self._walk_target_x - self.x

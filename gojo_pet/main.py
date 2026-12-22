@@ -19,7 +19,7 @@ import tkinter as tk
 import webbrowser
 from PIL import ImageTk
 
-from arena import ArenaLink, open_yuai_dj_youtube
+from arena import ArenaLink, get_virtual_screen, open_yuai_dj_youtube
 from sound import CUSTOM_DIR, GojoSoundBank
 from sprites import CHROMA_KEY_HEX, load_gojo_sprites
 from vfx import GojoVFXOverlay
@@ -51,8 +51,9 @@ class GojoDesktopPet:
         self.root.attributes("-transparentcolor", CHROMA_KEY_HEX)
         self.root.configure(bg=CHROMA_KEY_HEX)
 
-        self.sw = self.root.winfo_screenwidth()
-        self.sh = self.root.winfo_screenheight()
+        self.pw = self.root.winfo_screenwidth()
+        self.ph = self.root.winfo_screenheight()
+        self.vx, self.vy, self.sw, self.sh = get_virtual_screen(self.root)
 
         self.pet_size = 185
         self.pad_top = 48
@@ -70,9 +71,9 @@ class GojoDesktopPet:
 
         self._rebuild_sprites(self.pet_size)
 
-        # Place on bottom-left so Gojo faces off against Sukuna on bottom-right!
+        # Place on bottom-left of primary monitor so Gojo faces off against Sukuna!
         self.x = 80
-        self.y = int(self.sh - self.win_h - 60)
+        self.y = int(self.ph - self.win_h - 60)
         self.root.geometry(f"{self.win_w}x{self.win_h}+{self.x}+{self.y}")
 
         self.sound = GojoSoundBank()
@@ -145,8 +146,8 @@ class GojoDesktopPet:
         self.win_h = self.sprite_h + self.pad_top + 14
         self.canvas.configure(width=self.win_w, height=self.win_h)
         if hasattr(self, "x"):
-            self.x = max(0, min(self.sw - self.win_w, self.x))
-            self.y = max(0, min(self.sh - self.win_h, self.y))
+            self.x = max(self.vx, min(self.vx + self.sw - self.win_w, self.x))
+            self.y = max(self.vy, min(self.vy + self.sh - self.win_h, self.y))
             self.root.geometry(f"{self.win_w}x{self.win_h}+{self.x}+{self.y}")
 
     def _build_menu(self) -> None:
@@ -212,8 +213,8 @@ class GojoDesktopPet:
 
     def _random_target(self, margin_x: int = 180, margin_y: int = 160) -> tuple[int, int]:
         return (
-            random.randint(margin_x, max(margin_x + 10, self.sw - margin_x)),
-            random.randint(margin_y, max(margin_y + 10, self.sh - margin_y)),
+            random.randint(self.vx + margin_x, max(self.vx + margin_x + 10, self.vx + self.sw - margin_x)),
+            random.randint(self.vy + margin_y, max(self.vy + margin_y + 10, self.vy + self.sh - margin_y)),
         )
 
     # ------------------------------------------------------------------
@@ -274,8 +275,8 @@ class GojoDesktopPet:
                 self.state = "idle"
 
         if self._dragging:
-            self.x = max(-20, min(self.sw - self.win_w + 20, self._win_start_x + dx))
-            self.y = max(-20, min(self.sh - self.win_h + 20, self._win_start_y + dy))
+            self.x = max(self.vx - 20, min(self.vx + self.sw - self.win_w + 20, self._win_start_x + dx))
+            self.y = max(self.vy - 20, min(self.vy + self.sh - self.win_h + 20, self._win_start_y + dy))
             self.root.geometry(f"+{self.x}+{self.y}")
 
     def _on_release(self, event: tk.Event) -> None:
@@ -523,7 +524,9 @@ class GojoDesktopPet:
         ):
             if self._walk_target_x is None and now >= self._next_wander:
                 margin = 60
-                self._walk_target_x = random.randint(margin, max(margin + 10, self.sw - self.win_w - margin))
+                self._walk_target_x = random.randint(
+                    self.vx + margin, max(self.vx + margin + 10, self.vx + self.sw - self.win_w - margin)
+                )
                 self.state = "walk"
             elif self._walk_target_x is not None:
                 diff = self._walk_target_x - self.x

@@ -11,6 +11,7 @@ from typing import Callable
 
 from PIL import ImageTk
 
+from arena import get_virtual_screen
 from sprites import CHROMA_KEY_HEX, load_void_image
 
 
@@ -42,15 +43,16 @@ class GojoVFXOverlay:
     def __init__(self, root: tk.Tk, on_raise_pet: Callable[[], None]) -> None:
         self.root = root
         self.on_raise_pet = on_raise_pet
-        self.sw = root.winfo_screenwidth()
-        self.sh = root.winfo_screenheight()
+        self.pw = root.winfo_screenwidth()
+        self.ph = root.winfo_screenheight()
+        self.vx, self.vy, self.sw, self.sh = get_virtual_screen(root)
 
         self.win = tk.Toplevel(root)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.attributes("-transparentcolor", CHROMA_KEY_HEX)
         self.win.configure(bg=CHROMA_KEY_HEX)
-        self.win.geometry(f"{self.sw}x{self.sh}+0+0")
+        self.win.geometry(f"{self.sw}x{self.sh}+{self.vx}+{self.vy}")
 
         self.canvas = tk.Canvas(
             self.win,
@@ -64,7 +66,7 @@ class GojoVFXOverlay:
         _make_clickthrough(self.win)
         self.win.withdraw()
 
-        void_size = min(560, int(min(self.sw, self.sh) * 0.62))
+        void_size = min(560, int(min(self.pw, self.ph) * 0.62))
         self._void_photo = ImageTk.PhotoImage(load_void_image(void_size))
 
         self._active_effects: list[dict] = []
@@ -76,7 +78,7 @@ class GojoVFXOverlay:
         self._active_effects.append(eff)
         if not self._visible:
             self.win.deiconify()
-            self.win.geometry(f"{self.sw}x{self.sh}+0+0")
+            self.win.geometry(f"{self.sw}x{self.sh}+{self.vx}+{self.vy}")
             self.win.attributes("-topmost", True)
             self.win.attributes("-transparentcolor", CHROMA_KEY_HEX)
             _make_clickthrough(self.win)
@@ -124,7 +126,12 @@ class GojoVFXOverlay:
     # ------------------------------------------------------------------
     # 1. 單擊：術式順轉「蒼」(Blue) — Cyan gravitational vortex & implosion
     # ------------------------------------------------------------------
+    def _to_local(self, x: int, y: int) -> tuple[int, int]:
+        return x - self.vx, y - self.vy
+
     def play_blue(self, ox: int, oy: int, tx: int, ty: int) -> None:
+        ox, oy = self._to_local(ox, oy)
+        tx, ty = self._to_local(tx, ty)
         debris = [
             {
                 "ang": random.uniform(0, math.tau),
@@ -182,6 +189,8 @@ class GojoVFXOverlay:
     # 2. 雙擊：術式反轉「赫」(Red) — Repulsive crimson blast & shockwaves
     # ------------------------------------------------------------------
     def play_red(self, ox: int, oy: int, tx: int, ty: int) -> None:
+        ox, oy = self._to_local(ox, oy)
+        tx, ty = self._to_local(tx, ty)
         shards = [
             {
                 "ang": random.uniform(0, math.tau),
@@ -244,10 +253,12 @@ class GojoVFXOverlay:
         on_phase: Callable[[str], None] | None = None,
         on_complete: Callable[[], None] | None = None,
     ) -> None:
-        cx = self.sw // 2
-        cy = self.sh // 2
+        origin_x, origin_y = self._to_local(origin_x, origin_y)
+        cx = -self.vx + self.pw // 2
+        cy = -self.vy + self.ph // 2
         if target_x is not None and target_y is not None:
-            beam_ang = math.atan2(target_y - origin_y, target_x - origin_x)
+            ltx, lty = self._to_local(target_x, target_y)
+            beam_ang = math.atan2(lty - origin_y, ltx - origin_x)
         else:
             beam_ang = math.pi if origin_x > self.sw * 0.55 else 0.0
         b_dx, b_dy = math.cos(beam_ang), math.sin(beam_ang)
@@ -393,7 +404,7 @@ class GojoVFXOverlay:
 
         def draw(t: float, eff: dict) -> None:
             c = self.canvas
-            gx, gy = get_pos()
+            gx, gy = self._to_local(*get_pos())
             if t - last_spawn[0] >= 0.08 and t < duration - 0.3:
                 last_spawn[0] = t
                 for _ in range(3):
@@ -431,8 +442,9 @@ class GojoVFXOverlay:
         gojo_wins_clash: bool = True,
     ) -> Callable[[str], None]:
         """Pure holdable Unlimited Void, or Left-Side Domain Clash pushing against Malevolent Shrine."""
-        cx = self.sw // 2
-        cy = self.sh // 2
+        origin_x, origin_y = self._to_local(origin_x, origin_y)
+        cx = -self.vx + self.pw // 2
+        cy = -self.vy + self.ph // 2
 
         stars = [
             {
