@@ -255,6 +255,10 @@ class SukunaDesktopPet:
         return time.perf_counter() < self._blob_until
 
     def _on_press(self, event: tk.Event) -> None:
+        # Support Shift+Left-Click even when CapsLock/NumLock modifier bits are active
+        if event.state & 0x0001:
+            self.trigger_summon_mahoraga()
+            return
         # If Sukuna is currently in defeated 宿坨 (blob) form, clicking spits out a Sukuna finger!
         if self._is_defeated():
             cx, cy = self._center_screen()

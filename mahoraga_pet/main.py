@@ -72,6 +72,7 @@ class MahoragaDesktopPet:
         self.pad_top = 86  # Space for speech bubble + floating rotating Dharma Wheel above head!
         self.pad_side = 36
 
+        self.dead = False
         self.sprites: dict[str, ImageTk.PhotoImage] = {}
         self.wheel_frames: list[ImageTk.PhotoImage] = []
         self._rebuilding_sprites = False
@@ -196,7 +197,7 @@ class MahoragaDesktopPet:
             pass
 
     def _apply_rebuilt_sprites(self, bodies: dict, wheels: list) -> None:
-        if self.dead:
+        if getattr(self, "dead", False):
             return
         old_bottom = (self.y + self.win_h) if hasattr(self, "win_h") else None
         old_cx = (self.x + self.win_w // 2) if hasattr(self, "win_w") else None
