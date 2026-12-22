@@ -119,6 +119,7 @@ class GojoDesktopPet:
         self._walk_target_x: int | None = None
         self._next_wander = time.perf_counter() + random.uniform(4.0, 9.0)
         self._next_teleport = time.perf_counter() + random.uniform(10.0, 17.0)
+        self._next_emote = time.perf_counter() + random.uniform(14.0, 24.0)
         self._last_arena_tick = 0.0
 
         self.canvas.bind("<ButtonPress-1>", self._on_press)
@@ -164,6 +165,9 @@ class GojoDesktopPet:
         self.menu.add_command(label="雙擊：術式反轉「赫」", command=self.trigger_red)
         self.menu.add_command(label="中鍵 / Shift+左鍵：蓄力吟唱 虛式「茈」", command=self.trigger_hollow_purple)
         self.menu.add_command(label="長按：領域展開「無量空處」", command=lambda: self.trigger_void(hold_mode=False))
+        self.menu.add_separator()
+        self.menu.add_command(label="待機演出：天上天下，唯我獨尊", command=self.trigger_honored_one)
+        self.menu.add_command(label="待機演出：喲，好久不見", command=self.trigger_hisashiburi)
         self.menu.add_separator()
         self.menu.add_checkbutton(label="宿儺 vs 五條悟 自動互打", variable=self.battle_var, command=self._toggle_battle)
         self.menu.add_command(label="YouTube 播放「雨愛 DJ版」", command=open_yuai_dj_youtube)
@@ -520,6 +524,7 @@ class GojoDesktopPet:
         slash_skill = self.arena.poll_slash_hit()
         if slash_skill is not None and not self._is_defeated():
             if random.random() < 0.67:
+                self.sound.play("infinity")
                 self.vfx.play_infinity_barrier(self._center_screen, duration=1.15)
                 self._say(random.choice(["無下限！碰不到我喔～", "沒用的，無限就在這裡！"]), duration=1.6, color="#5CEEFF")
             else:
@@ -553,6 +558,27 @@ class GojoDesktopPet:
                 else:
                     self.trigger_red(target=target, quote=random.choice(["你才是挑戰者！「赫」！", "宿儺！接招「赫」！"]))
 
+    def trigger_honored_one(self) -> None:
+        """Idle emote: 天上天下，唯我獨尊 (levitating with divine golden halo)."""
+        if self.busy or self._is_defeated():
+            return
+        self._walk_target_x = None
+        self.state = "honored"
+        self.sound.play("honored")
+        self._say("天上天下，唯我獨尊。", duration=3.5, color="#FFD740")
+        self.vfx.play_honored_one(self._center_screen, duration=3.5)
+        self._schedule_pose_reset(3550)
+
+    def trigger_hisashiburi(self) -> None:
+        """Idle emote: 喲，好久不見 (cheeky wave)."""
+        if self.busy or self._is_defeated():
+            return
+        self._walk_target_x = None
+        self.state = "hisashiburi"
+        self.sound.play("hisashiburi")
+        self._say("喲，好久不見！", duration=2.5, color="#5CEEFF")
+        self._schedule_pose_reset(2550)
+
     def _trigger_passive_teleport(self) -> None:
         """Passive Limitless Teleport: warp to a random point anywhere across all monitors."""
         old_cx, old_cy = self._center_screen()
@@ -566,6 +592,7 @@ class GojoDesktopPet:
         self.root.geometry(f"+{self.x}+{self.y}")
         new_cx = self.x + self.win_w // 2
         new_cy = self.y + self.pad_top + self.sprite_h // 2
+        self.sound.play("teleport")
         self.vfx.play_teleport(old_cx, old_cy, new_cx, new_cy)
         self._say(random.choice(["瞬移～", "空間壓縮！", "我在這裡喔～"]), duration=1.5, color="#5CEEFF")
 
@@ -573,6 +600,21 @@ class GojoDesktopPet:
         now = time.perf_counter()
         self._anim_tick += 1
         self._tick_arena(now)
+
+        # Random Idle Emote Animation: 天上天下唯我獨尊 / 喲，好久不見
+        if (
+            not self.busy
+            and not self._is_defeated()
+            and not self._dragging
+            and not self._charging
+            and self.state in ("idle", "walk")
+            and now >= self._next_emote
+        ):
+            self._next_emote = now + random.uniform(16.0, 28.0)
+            if random.random() < 0.50:
+                self.trigger_honored_one()
+            else:
+                self.trigger_hisashiburi()
 
         # Passive Limitless Random Teleportation across all monitors (including secondary screens!)
         if (
@@ -617,6 +659,12 @@ class GojoDesktopPet:
         elif self.state in ("defeat_top", "defeat_bottom"):
             self.state = "idle"
             frame_key = "idle"
+        elif self.state == "honored":
+            frame_key = "honored"
+            bob_y = -18 + int(math.sin(self._anim_tick * 0.16) * 7)  # Divine levitation!
+        elif self.state == "hisashiburi":
+            frame_key = "hisashiburi"
+            bob_y = int(math.sin(self._anim_tick * 0.25) * 3)
         elif self.state in ("blue", "red", "charge", "void", "purple"):
             frame_key = self.state
             bob_y = int(math.sin(self._anim_tick * 0.45) * 2)

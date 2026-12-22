@@ -147,6 +147,17 @@ def load_gojo_sprites(size: int = 185) -> dict[str, Image.Image]:
     defeat_bottom = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
     defeat_bottom.paste(bot_crop, (0, target_h - bot_crop.height - 2), bot_crop)
 
+    # Load idle emotes: Honored One (left) & Hisashiburi wave (right) from assets/gojo_emotes.jpg
+    emotes_path = os.path.join(ASSETS_DIR, "gojo_emotes.jpg")
+    if os.path.exists(emotes_path):
+        es = Image.open(emotes_path).convert("RGB")
+        ew, eh = es.size
+        honored_rgba = _fit_bottom_center(_remove_green_bg(es.crop((0, 0, ew // 2, eh))), target_w, target_h)
+        hisashiburi_rgba = _fit_bottom_center(_remove_green_bg(es.crop((ew // 2, 0, ew, eh))), target_w, target_h)
+    else:
+        honored_rgba = void_rgba
+        hisashiburi_rgba = idle_rgba
+
     return {
         "idle": _to_chroma(idle_rgba),
         "walk_1": _to_chroma(walk_1),
@@ -158,6 +169,8 @@ def load_gojo_sprites(size: int = 185) -> dict[str, Image.Image]:
         "purple": _to_chroma(purple_rgba),
         "defeat_top": _to_chroma(defeat_top),
         "defeat_bottom": _to_chroma(defeat_bottom),
+        "honored": _to_chroma(honored_rgba),
+        "hisashiburi": _to_chroma(hisashiburi_rgba),
     }
 
 

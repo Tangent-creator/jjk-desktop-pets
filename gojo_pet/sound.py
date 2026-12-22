@@ -132,10 +132,45 @@ def _play_mci_mp3(path: str, alias: str) -> None:
         pass
 
 
+def _gen_teleport() -> list[float]:
+    """Crisp spatial-compression warp zip sound for Gojo's Limitless Teleport."""
+    dur = 0.34
+    n = int(SAMPLE_RATE * dur)
+    rng = random.Random(204)
+    out: list[float] = []
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        env = math.sin(math.pi * t / dur) ** 0.7 * math.exp(-t * 2.5)
+        freq = 420.0 + 2200.0 * ((t / dur) ** 1.6) if t < 0.16 else 2600.0 * math.exp(-(t - 0.16) * 14.0) + 320.0
+        tone = math.sin(2 * math.pi * freq * t) * 0.55 + math.sin(2 * math.pi * freq * 1.5 * t) * 0.25
+        air = (rng.random() * 2 - 1) * 0.30 * math.exp(-abs(t - 0.15) * 18.0)
+        out.append((tone + air) * env * 0.85)
+    return out
+
+
+def _gen_infinity() -> list[float]:
+    """Crystalline high-harmonic barrier deflect chime for Gojo's passive Infinity (無下限)."""
+    dur = 0.48
+    n = int(SAMPLE_RATE * dur)
+    out: list[float] = []
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        env = math.exp(-t * 7.5) * min(1.0, t / 0.008)
+        chime = (
+            math.sin(2 * math.pi * 880.0 * t) * 0.38
+            + math.sin(2 * math.pi * 1318.5 * t) * 0.30
+            + math.sin(2 * math.pi * 1760.0 * t) * 0.22
+            + math.sin(2 * math.pi * 2637.0 * t) * 0.14
+        )
+        hum = math.sin(2 * math.pi * 220.0 * t) * 0.25 * math.exp(-t * 4.5)
+        out.append((chime + hum) * env * 0.88)
+    return out
+
+
 class GojoSoundBank:
     """Loads custom anime audio from gojo_pet/sfx/custom/, with built-in WAV fallback."""
 
-    NAMES = ("blue", "red", "void_open", "void_loop", "purple", "yoaimo")
+    NAMES = ("blue", "red", "void_open", "void_loop", "purple", "yoaimo", "honored", "hisashiburi", "teleport", "infinity")
 
     def __init__(self) -> None:
         self.enabled: bool = True
@@ -159,6 +194,8 @@ class GojoSoundBank:
             "void_open": _gen_void_open,
             "void_loop": _gen_void_open,
             "purple": _gen_purple,
+            "teleport": _gen_teleport,
+            "infinity": _gen_infinity,
         }
         self._fallback_paths: dict[str, str] = {}
         for name, gen in generators.items():

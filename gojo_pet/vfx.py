@@ -531,6 +531,46 @@ class GojoVFXOverlay:
 
         self._add_effect({"start": time.perf_counter(), "duration": 0.42, "draw": draw})
 
+    def play_honored_one(self, get_pos: Callable[[], tuple[int, int]], duration: float = 3.5) -> None:
+        """Divine golden-white floating halo & ascending light rays for 「天上天下，唯我獨尊」."""
+        motes = [
+            {
+                "x_off": random.uniform(-110, 110),
+                "spd": random.uniform(45, 130),
+                "sz": random.choice([4, 6, 8]),
+                "col": random.choice(["#FFFFFF", "#FFF4B8", "#FFD740", "#99F3FF"]),
+                "phase": random.uniform(0, 1.0),
+            }
+            for _ in range(28)
+        ]
+
+        def draw(t: float, eff: dict) -> None:
+            c = self.canvas
+            gx, gy = self._to_local(*get_pos())
+            fade = min(1.0, t / 0.35) * max(0.0, 1.0 - max(0.0, t - (duration - 0.5)) / 0.5)
+            # Soft golden heavenly halo behind Gojo
+            r1 = int(95 + math.sin(t * 5.0) * 8)
+            r2 = int(68 + math.cos(t * 6.0) * 6)
+            if fade > 0.08:
+                c.create_oval(gx - r1, gy - r1, gx + r1, gy + r1, outline="#FFD740", width=max(2, int(5 * fade)), dash=(12, 8))
+                c.create_oval(gx - r2, gy - r2, gx + r2, gy + r2, outline="#FFF8D6", width=max(1, int(3 * fade)))
+                # Subtle divine light rays
+                for ri in range(6):
+                    ang = ri * (math.tau / 6) + t * 0.45
+                    c.create_line(
+                        gx + math.cos(ang) * 45, gy + math.sin(ang) * 45,
+                        gx + math.cos(ang) * 140, gy + math.sin(ang) * 140,
+                        fill="#FFE680", width=max(1, int(3 * fade)),
+                    )
+                for m in motes:
+                    cyc = (t * 0.45 + m["phase"]) % 1.0
+                    mx = gx + m["x_off"]
+                    my = gy + 90 - cyc * 210
+                    sz = max(2, int(m["sz"] * fade))
+                    c.create_rectangle(mx - sz // 2, my - sz // 2, mx + sz // 2, my + sz // 2, fill=m["col"], outline="")
+
+        self._add_effect({"start": time.perf_counter(), "duration": duration, "draw": draw})
+
     # ------------------------------------------------------------------
     # 4. 長按：純領域展開「無量空處」(Holdable! Clean dissolve or clash result)
     # ------------------------------------------------------------------
