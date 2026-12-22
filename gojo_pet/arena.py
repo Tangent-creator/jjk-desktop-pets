@@ -97,6 +97,7 @@ class ArenaLink:
         self._seen_force_id: str = ""
         self._seen_slash_id: str = ""
         self._seen_maho_kill_id: str = ""
+        self._seen_erase_id: str = ""
 
     def heartbeat(self, x: int, y: int) -> dict | None:
         """Update own position. For Sukuna/Gojo, returns opponent info if alive."""
@@ -304,11 +305,12 @@ class ArenaLink:
         return ev
 
     def send_force(self, kind: str, fx: int, fy: int) -> None:
+        """Broadcast pull (Blue/蒼) or push (Red/赫) force to all nearby opponents (Sukuna AND Mahoraga)."""
         now = time.time()
         data = _read_state()
         data["force_event"] = {
             "id": f"frc_{kind}_{int(now * 1000)}",
-            "target": self.other,
+            "by": self.name,
             "kind": kind,
             "x": int(fx),
             "y": int(fy),
@@ -320,7 +322,7 @@ class ArenaLink:
         now = time.time()
         data = _read_state()
         ev = data.get("force_event")
-        if not isinstance(ev, dict) or ev.get("target") != self.name:
+        if not isinstance(ev, dict) or ev.get("by") == self.name:
             return None
         fid = str(ev.get("id", ""))
         if not fid or fid == self._seen_force_id:
@@ -330,16 +332,40 @@ class ArenaLink:
             return ev
         return None
 
-    def send_slash_hit(self, skill: str) -> None:
+    def send_slash_hit(self, skill: str, target: str | None = None) -> None:
         now = time.time()
         data = _read_state()
         data["slash_hit"] = {
             "id": f"slh_{skill}_{int(now * 1000)}",
-            "target": self.other,
+            "target": target or self.other,
             "skill": skill,
             "ts": now,
         }
         _write_state(data)
+
+    def send_erase_kill(self, target: str) -> None:
+        """300%+ Giant Mahoraga attack completely erases the hit character from the desktop!"""
+        now = time.time()
+        data = _read_state()
+        data["erase_kill"] = {
+            "id": f"ers_{target}_{int(now * 1000)}",
+            "target": target,
+            "by": self.name,
+            "ts": now,
+        }
+        _write_state(data)
+
+    def poll_erase_kill(self) -> bool:
+        now = time.time()
+        data = _read_state()
+        ev = data.get("erase_kill")
+        if not isinstance(ev, dict) or ev.get("target") != self.name:
+            return False
+        eid = str(ev.get("id", ""))
+        if not eid or eid == self._seen_erase_id:
+            return False
+        self._seen_erase_id = eid
+        return (now - float(ev.get("ts", 0.0))) < 4.0
 
     def poll_slash_hit(self) -> str | None:
         now = time.time()

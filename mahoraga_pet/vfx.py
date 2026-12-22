@@ -121,6 +121,71 @@ class MahoragaVFXOverlay:
             self._hide_if_idle()
 
     # ------------------------------------------------------------------
+    # 0. 出場動畫：十種影法術・黑影湧出＋金色法輪降臨＋「布瑠部由良由良」
+    # ------------------------------------------------------------------
+    def play_entrance(self, ox: int, oy: int, on_reveal: Callable[[], None]) -> None:
+        """Anime-style Ten Shadows Mahoraga entrance: black shadow pool -> golden wheel -> pillar -> reveal."""
+        lx, ly = self._to_local(ox, oy)
+        revealed = [False]
+        wisps = [
+            {
+                "x_off": random.uniform(-140, 140),
+                "spd": random.uniform(160, 420),
+                "sz": random.choice([8, 12, 16, 22]),
+                "col": random.choice(["#0B0812", "#1F142B", "#FFD23F", "#FFF6C4"]),
+            }
+            for _ in range(42)
+        ]
+
+        def draw(t: float, eff: dict) -> None:
+            c = self.canvas
+            # 1. Pitch-black Ten Shadows liquid pool expanding on ground
+            pool_p = min(1.0, t / 0.45)
+            fade = max(0.0, 1.0 - max(0.0, t - 1.55) / 0.70)
+            rx = int(175 * pool_p * (0.4 + 0.6 * fade))
+            ry = int(42 * pool_p * (0.4 + 0.6 * fade))
+            if rx > 10:
+                c.create_oval(lx - rx, ly + 72 - ry, lx + rx, ly + 72 + ry, fill="#09070F", outline="#FFD23F", width=4)
+                c.create_oval(lx - int(rx * 0.65), ly + 72 - int(ry * 0.65), lx + int(rx * 0.65), ly + 72 + int(ry * 0.65), fill="#1A1124", outline="")
+
+            # 2. Rising shadow wisps & golden sparks
+            if t < 1.85:
+                for w in wisps:
+                    wx = lx + w["x_off"] * (0.5 + 0.5 * pool_p)
+                    wy = ly + 72 - w["spd"] * (t % 0.9)
+                    sz = max(2, int(w["sz"] * fade))
+                    c.create_rectangle(wx - sz, wy - sz, wx + sz, wy + sz, fill=w["col"], outline="")
+
+            # 3. Golden light pillar & rising Dharma Wheel (0.30 - 1.15s)
+            if 0.28 <= t <= 1.25:
+                pt = (t - 0.28) / 0.97
+                pw_col = int(110 * math.sin(math.pi * pt))
+                if pw_col > 6:
+                    c.create_rectangle(lx - pw_col, 0, lx + pw_col, ly + 80, fill="#1E1404", outline="")
+                    c.create_rectangle(lx - int(pw_col * 0.55), 0, lx + int(pw_col * 0.55), ly + 80, fill="#FFD23F", outline="")
+                    c.create_rectangle(lx - int(pw_col * 0.22), 0, lx + int(pw_col * 0.22), ly + 80, fill="#FFFCE6", outline="")
+
+            # Reveal Mahoraga body right at the climax flash (t >= 0.85s)!
+            if t >= 0.85 and not revealed[0]:
+                revealed[0] = True
+                on_reveal()
+
+            if 0.85 <= t <= 1.35:
+                rt = (t - 0.85) / 0.50
+                rad = 50 + rt * 520
+                c.create_oval(lx - rad, ly - rad, lx + rad, ly + rad, outline="#FFE066", width=max(2, int(14 * (1 - rt))))
+
+            # Iconic anime summoning banner!
+            if 0.15 <= t <= 2.15:
+                bx = max(320, min(self.sw - 320, lx))
+                by = max(110, ly - 175)
+                c.create_rectangle(bx - 300, by - 46, bx + 300, by + 46, fill="#0D0A14", outline="#FFD23F", width=4)
+                c.create_text(bx, by - 16, text="布 瑠 部 由 良 由 良", font=("Microsoft JhengHei UI", 15, "bold"), fill="#FFF6C4")
+                c.create_text(bx, by + 16, text="八握劍  異戒神將  魔虛羅", font=("Microsoft JhengHei UI", 24, "bold"), fill="#FFD23F")
+
+        self._add_effect({"start": time.perf_counter(), "duration": 2.25, "draw": draw})
+
+    # ------------------------------------------------------------------
     # 1. 單擊：退魔之劍・劍氣 (Golden Crescent Sword Wave)
     # ------------------------------------------------------------------
     def play_sword_wave(self, ox: int, oy: int, tx: int, ty: int) -> None:

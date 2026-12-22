@@ -350,8 +350,8 @@ class GojoDesktopPet:
             target = self.arena.get_opponent_pos()
         tx, ty = target if target else self._random_target(180, 160)
         self.vfx.play_blue(cx, cy, tx, ty)
-        if self.arena.get_opponent_pos() is not None:
-            # Pull Sukuna a short distance toward Gojo!
+        if self.arena.get_opponent_pos() is not None or self.arena.is_mahoraga_alive():
+            # Pull Sukuna & Mahoraga a short distance toward Gojo!
             self.root.after(240, lambda: self.arena.send_force("pull", cx, cy))
         self._schedule_pose_reset(900)
 
@@ -366,8 +366,8 @@ class GojoDesktopPet:
             target = self.arena.get_opponent_pos()
         tx, ty = target if target else self._random_target(200, 180)
         self.vfx.play_red(cx, cy, tx, ty)
-        if self.arena.get_opponent_pos() is not None:
-            # Knock Sukuna back a short distance away from Gojo!
+        if self.arena.get_opponent_pos() is not None or self.arena.is_mahoraga_alive():
+            # Knock Sukuna & Mahoraga back a short distance away from Gojo!
             self.root.after(220, lambda: self.arena.send_force("push", cx, cy))
         self._schedule_pose_reset(950)
 
@@ -506,6 +506,24 @@ class GojoDesktopPet:
         self._last_arena_tick = now
         cx, cy = self._center_screen()
         info = self.arena.heartbeat(cx, cy)
+
+        # Erased completely by 300%+ Giant Mahoraga (works even if Sukuna isn't present)!
+        if self.arena.poll_erase_kill():
+            self._say("不可能…居然被 300% 魔虛羅抹除了！？", duration=1.2, color="#FFE066")
+            self.root.after(950, self._quit)
+            return
+
+        # Passive Infinity (無下限): 67% block Sukuna's 解/捌 or Mahoraga's sword, 33% take hit with 2s bleed!
+        slash_skill = self.arena.poll_slash_hit()
+        if slash_skill is not None and not self._is_defeated():
+            if random.random() < 0.67:
+                self.vfx.play_infinity_barrier(self._center_screen, duration=1.15)
+                self._say(random.choice(["無下限！碰不到我喔～", "沒用的，無限就在這裡！"]), duration=1.6, color="#5CEEFF")
+            else:
+                self.vfx.play_bleed_effect(self._center_screen, duration=2.0)
+                lbl = "「解」" if slash_skill == "dismantle" else ("「捌」" if slash_skill == "cleave" else "退魔之劍")
+                self._say(f"唔…被{lbl}劃傷了！", duration=1.8, color="#FF2247")
+
         if not info:
             return
 
@@ -517,17 +535,6 @@ class GojoDesktopPet:
         if self.arena.poll_ultimate_defeat():
             self._enter_defeat_form()
             return
-
-        # Passive Infinity (無下限): 67% block Sukuna's 解/捌, 33% take hit with 2s bleed!
-        slash_skill = self.arena.poll_slash_hit()
-        if slash_skill is not None and not self._is_defeated():
-            if random.random() < 0.67:
-                self.vfx.play_infinity_barrier(self._center_screen, duration=1.15)
-                self._say(random.choice(["無下限！碰不到我喔～", "沒用的，無限就在這裡！"]), duration=1.6, color="#5CEEFF")
-            else:
-                self.vfx.play_bleed_effect(self._center_screen, duration=2.0)
-                lbl = "「解」" if slash_skill == "dismantle" else "「捌」"
-                self._say(f"唔…被{lbl}劃傷了！", duration=1.8, color="#FF2247")
 
         # Counter-expand Unlimited Void if Sukuna opened his Domain!
         clash = self.arena.poll_domain_clash()

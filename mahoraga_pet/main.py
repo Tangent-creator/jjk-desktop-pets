@@ -111,9 +111,13 @@ class MahoragaDesktopPet:
         self._propeller_accum_deg = 0.0
         self._propeller_tier = 0  # 0=off, 1=slow, 2=med, 3=fast
 
-        # Freestyle Swimming charge state
+        # Freestyle / Butterfly-Stroke charge state
         self._swim_target: tuple[int, int] | None = None
+        self._swim_target_name: str | None = None
+        self._swim_deadline = 0.0
         self._swim_splash_tick = 0
+        self._vel_x = 0.0
+        self._vel_y = 0.0
 
         # Gesture state
         self._press_x = 0
@@ -139,10 +143,22 @@ class MahoragaDesktopPet:
         self.root.protocol("WM_DELETE_WINDOW", self._quit)
 
         self._build_menu()
-        if master == "sukuna":
-            self._say("宿儺召喚！目標：五條悟！", duration=3.0, color="#FFD23F")
-        else:
-            self._say("八握劍 異戒神將 魔虛羅", duration=2.8, color="#FFD23F")
+        # Anime-style Ten Shadows entrance animation!
+        self.root.withdraw()
+        self.sound.play("wheel_click")
+        cx0 = self.x + self.win_w // 2
+        cy0 = self.y + self.pad_top + self.sprite_h // 2
+
+        def _reveal() -> None:
+            if not self.dead:
+                self.root.deiconify()
+                self._lift_pet()
+                if master == "sukuna":
+                    self._say("宿儺召喚！目標：五條悟！", duration=3.0, color="#FFD23F")
+                else:
+                    self._say("八握劍 異戒神將 魔虛羅", duration=2.8, color="#FFD23F")
+
+        self.vfx.play_entrance(cx0, cy0, on_reveal=_reveal)
         self._animate()
 
     def _quit(self) -> None:
@@ -329,6 +345,16 @@ class MahoragaDesktopPet:
 
         self._pose_reset_job = self.root.after(delay_ms, _reset)
 
+    def _on_hit_target(self, target_name: str | None) -> None:
+        """Apply hit effects when Mahoraga's attack connects: 300%+ erases target; else Gojo's Infinity can block!"""
+        if not target_name:
+            return
+        if self.growth_scale >= 3.0:
+            self.arena.send_erase_kill(target_name)
+            self._say("300% 完全適應！抹除目標！", duration=2.4, color="#FFF066")
+        elif target_name == "gojo":
+            self.arena.send_slash_hit("mahoraga_sword", target="gojo")
+
     def trigger_sword_wave(self) -> None:
         if self.dead:
             return
@@ -339,6 +365,8 @@ class MahoragaDesktopPet:
         self._say(lbl, duration=1.2, color="#FFE066")
         self.sound.play("sword")
         self.vfx.play_sword_wave(cx, cy, tx, ty)
+        if t_name:
+            self.root.after(240, lambda tn=t_name: self._on_hit_target(tn))
         self._schedule_pose_reset(680)
 
     def trigger_freestyle_swim(self) -> None:
@@ -348,6 +376,8 @@ class MahoragaDesktopPet:
         t_name, tx, ty = self._find_target()
         self._walk_target_x = None
         self._swim_target = (tx, ty)
+        self._swim_target_name = t_name
+        self._swim_deadline = time.perf_counter() + 2.2
         self.state = "swim_l" if tx < cx else "swim_r"
         lbl = f"蝶泳衝鋒！碾碎{'五條悟' if t_name == 'gojo' else '宿儺'}！" if t_name else "澀谷蝶泳衝鋒！！"
         self._say(lbl, duration=2.2, color="#66F2FF")
@@ -382,6 +412,24 @@ class MahoragaDesktopPet:
         if kill is not None:
             self.trigger_death(str(kill.get("cause", "ultimate")))
             return
+
+        # Gojo's Blue (pull) and Red (knockback) also affect Mahoraga!
+        frc = self.arena.poll_force()
+        if frc is not None and not self._dragging:
+            dx = float(frc["x"]) - cx
+            dy = float(frc["y"]) - cy
+            dist = max(1.0, math.hypot(dx, dy))
+            ux, uy = dx / dist, dy / dist
+            self._swim_target = None
+            self._walk_target_x = None
+            if frc.get("kind") == "pull":
+                self._vel_x += ux * 16.0
+                self._vel_y += uy * 6.0
+                self._say("唔…「蒼」的引力！", duration=1.4, color="#33E6FF")
+            elif frc.get("kind") == "push":
+                self._vel_x -= ux * 21.0
+                self._vel_y -= uy * 8.0
+                self._say("轟…「赫」的斥力！", duration=1.4, color="#FF3355")
 
         # Periodic autonomous attacks against closest opponent (or Gojo only if summoned by Sukuna)
         if (
@@ -451,21 +499,47 @@ class MahoragaDesktopPet:
                 if abs(diff_ang) > 0.5:
                     self.wheel_angle += diff_ang * 0.25
 
-        # ---- 2. Freestyle Swimming Movement toward target! ----
+        # ---- 1.5 Damped pull (蒼) / knockback (赫) slide physics ----
+        if (abs(self._vel_x) > 0.4 or abs(self._vel_y) > 0.4) and not self._dragging:
+            max_x = max(self.vx, self.vx + self.sw - self.win_w)
+            max_y = max(self.vy, self.vy + self.sh - self.win_h)
+            self.x = int(max(self.vx - max(0, self.win_w - self.sw), min(max_x, self.x + self._vel_x)))
+            self.y = int(max(self.vy - max(0, self.win_h - self.sh), self.y + self._vel_y))
+            self.y = int(min(max_y, self.y))
+            self.root.geometry(f"+{self.x}+{self.y}")
+            self._vel_x *= 0.80
+            self._vel_y *= 0.80
+        else:
+            self._vel_x = 0.0
+            self._vel_y = 0.0
+
+        # ---- 2. Shibuya Butterfly-Stroke Charge toward target (with edge-clamp & timeout guard!) ----
         if self._swim_target is not None and not self._dragging:
             tx, ty = self._swim_target
             cx, cy = self._center_screen()
             dx, dy = tx - cx, ty - cy
             dist = math.hypot(dx, dy)
-            if dist <= 45:
+            reach = max(72, int(self.win_w * 0.34))
+            if dist <= reach or now >= self._swim_deadline:
+                t_hit = self._swim_target_name
                 self._swim_target = None
+                self._swim_target_name = None
+                self.state = "idle"
                 self.vfx.play_swim_burst(tx, ty)
+                if t_hit:
+                    self._on_hit_target(t_hit)
                 self.trigger_sword_wave()
             else:
                 speed = 19.0
-                self.x = int(max(self.vx, min(self.vx + self.sw - self.win_w, self.x + (dx / dist) * speed)))
-                self.y = int(max(self.vy, min(self.vy + self.sh - self.win_h, self.y + (dy / dist) * speed)))
+                old_x, old_y = self.x, self.y
+                max_x = max(self.vx, self.vx + self.sw - self.win_w)
+                max_y = max(self.vy, self.vy + self.sh - self.win_h)
+                self.x = int(max(self.vx - max(0, self.win_w - self.sw), min(max_x, self.x + (dx / dist) * speed)))
+                self.y = int(max(self.vy - max(0, self.win_h - self.sh), min(max_y, self.y + (dy / dist) * speed)))
                 self.root.geometry(f"+{self.x}+{self.y}")
+                if self.x == old_x and self.y == old_y:
+                    # Hit screen boundary -> finish charge cleanly instead of getting stuck!
+                    self._swim_deadline = now
                 self.state = "swim_l" if dx < 0 else "swim_r"
                 self._swim_splash_tick += 1
                 if self._swim_splash_tick % 3 == 0:

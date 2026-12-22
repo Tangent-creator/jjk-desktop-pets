@@ -559,6 +559,13 @@ class SukunaDesktopPet:
         self._last_arena_tick = now
         cx, cy = self._center_screen()
         info = self.arena.heartbeat(cx, cy)
+
+        # Erased completely by 300%+ Giant Mahoraga (works even if Gojo isn't present)!
+        if self.arena.poll_erase_kill():
+            self._say("可惡…居然被 300% 魔虛羅抹除了！？", duration=1.2, color="#FFE066")
+            self.root.after(950, self._quit)
+            return
+
         if not info:
             return
 
