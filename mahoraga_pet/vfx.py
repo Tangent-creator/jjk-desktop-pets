@@ -180,26 +180,30 @@ class MahoragaVFXOverlay:
         self._add_effect({"start": time.perf_counter(), "duration": 0.68, "draw": draw})
 
     # ------------------------------------------------------------------
-    # 2. 雙擊：自由泳水花特效 (Freestyle Swimming Splash Trail)
+    # 2. 雙擊：澀谷蝶泳衝鋒氣浪＋碎石衝擊特效 (Shibuya Butterfly-Stroke Smash!)
     # ------------------------------------------------------------------
     def play_swim_burst(self, x: int, y: int) -> None:
         lx, ly = self._to_local(x, y)
-        bubbles = [
+        debris = [
             {
-                "vx": random.uniform(-220, 220),
-                "vy": random.uniform(-260, -40),
-                "sz": random.choice([5, 8, 11]),
-                "col": random.choice(["#FFFFFF", "#99F3FF", "#33CCFF", "#FFE680"]),
+                "vx": random.uniform(-340, 340),
+                "vy": random.uniform(-320, 80),
+                "sz": random.choice([6, 9, 13, 16]),
+                "col": random.choice(["#FFFFFF", "#D9E6F2", "#4A4E59", "#24272E", "#FFE066"]),
             }
-            for _ in range(18)
+            for _ in range(24)
         ]
 
         def draw(t: float, eff: dict) -> None:
             c = self.canvas
             fade = max(0.0, 1.0 - t / 0.45)
-            for b in bubbles:
+            # Sonic air-burst ring!
+            if t < 0.22:
+                r = 35 + t * 540
+                c.create_oval(lx - r, ly - r * 0.65, lx + r, ly + r * 0.65, outline="#E6F7FF", width=max(2, int(8 * (1 - t / 0.22))))
+            for b in debris:
                 bx = lx + b["vx"] * t
-                by = ly + b["vy"] * t + 360 * t * t
+                by = ly + b["vy"] * t + 420 * t * t
                 sz = max(2, int(b["sz"] * fade))
                 c.create_rectangle(bx - sz, by - sz, bx + sz, by + sz, fill=b["col"], outline="")
 

@@ -44,7 +44,8 @@ class MahoragaDesktopPet:
     DOUBLE_CLICK_MS = 260
     DRAG_THRESHOLD_PX = 7
     WHEEL_INTERVAL_SEC = 6.7
-    MAX_SCALE = 2.40  # Cap adaptation growth at 240% so it stays playable
+    GROWTH_RATE = 1.067  # +6.7% per wheel turn!
+    MAX_SCALE = 2.60
 
     def __init__(self, master: str | None = None, spawn_x: int | None = None, spawn_y: int | None = None) -> None:
         _enable_dpi_awareness()
@@ -61,7 +62,7 @@ class MahoragaDesktopPet:
         self.ph = self.root.winfo_screenheight()
         self.vx, self.vy, self.sw, self.sh = get_virtual_screen(self.root)
 
-        self.base_size = 190
+        self.base_size = 225  # Hulking towering titan size!
         self.growth_scale = 1.0
         self.adapt_count = 0
         self.pad_top = 86  # Space for speech bubble + floating rotating Dharma Wheel above head!
@@ -184,17 +185,17 @@ class MahoragaDesktopPet:
             self.root.geometry(f"{self.win_w}x{self.win_h}+{self.x}+{self.y}")
 
     def _grow_adaptation(self) -> None:
-        """Each Dharma Wheel turn increases Mahoraga's size by +3%!"""
+        """Each Dharma Wheel turn increases Mahoraga's size by +6.7%!"""
         self.adapt_count += 1
         if self.growth_scale < self.MAX_SCALE:
-            self.growth_scale = min(self.MAX_SCALE, self.growth_scale * 1.03)
+            self.growth_scale = min(self.MAX_SCALE, self.growth_scale * self.GROWTH_RATE)
             new_px = int(self.base_size * self.growth_scale)
             self._rebuild_sprites(new_px)
 
     def _build_menu(self) -> None:
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="單擊：退魔之劍・劍氣", command=self.trigger_sword_wave)
-        self.menu.add_command(label="雙擊：自由泳突進攻擊", command=self.trigger_freestyle_swim)
+        self.menu.add_command(label="雙擊：澀谷蝶泳突進攻擊", command=self.trigger_freestyle_swim)
         self.menu.add_command(label="重置體型 (100%)", command=self._reset_growth)
         self.menu.add_separator()
         self.menu.add_checkbutton(label="自動攻擊最近目標", variable=self.auto_attack_var)
@@ -348,7 +349,7 @@ class MahoragaDesktopPet:
         self._walk_target_x = None
         self._swim_target = (tx, ty)
         self.state = "swim_l" if tx < cx else "swim_r"
-        lbl = f"自由泳突進！追擊{'五條悟' if t_name == 'gojo' else '宿儺'}！" if t_name else "澀谷自由泳！！"
+        lbl = f"蝶泳衝鋒！碾碎{'五條悟' if t_name == 'gojo' else '宿儺'}！" if t_name else "澀谷蝶泳衝鋒！！"
         self._say(lbl, duration=2.2, color="#66F2FF")
         self.sound.play("swim")
 
@@ -461,13 +462,13 @@ class MahoragaDesktopPet:
                 self.vfx.play_swim_burst(tx, ty)
                 self.trigger_sword_wave()
             else:
-                speed = 14.0
+                speed = 19.0
                 self.x = int(max(self.vx, min(self.vx + self.sw - self.win_w, self.x + (dx / dist) * speed)))
                 self.y = int(max(self.vy, min(self.vy + self.sh - self.win_h, self.y + (dy / dist) * speed)))
                 self.root.geometry(f"+{self.x}+{self.y}")
                 self.state = "swim_l" if dx < 0 else "swim_r"
                 self._swim_splash_tick += 1
-                if self._swim_splash_tick % 5 == 0:
+                if self._swim_splash_tick % 3 == 0:
                     self.vfx.play_swim_burst(cx, cy)
 
         # ---- 3. Autonomous Wandering across all monitors ----
