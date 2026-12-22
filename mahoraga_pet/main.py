@@ -134,6 +134,8 @@ class MahoragaDesktopPet:
         self._pose_reset_job: str | None = None
         self._spawn_time = time.perf_counter()
         self._master_missing_ticks = 0
+        self._has_erased_someone = False
+        self._last_erase_time = 0.0
 
         self._anim_tick = 0
         self._walk_target_x: int | None = None
@@ -393,6 +395,8 @@ class MahoragaDesktopPet:
             return
         if self.growth_scale >= 3.0:
             self.arena.send_erase_kill(target_name)
+            self._has_erased_someone = True
+            self._last_erase_time = time.perf_counter()
             self._say("300% 完全適應！抹除目標！", duration=2.4, color="#FFF066")
         elif target_name == "gojo":
             self.arena.send_slash_hit("mahoraga_sword", target="gojo")
@@ -448,6 +452,12 @@ class MahoragaDesktopPet:
         self._last_arena_tick = now
         cx, cy = self._center_screen()
         self.arena.heartbeat(cx, cy)
+
+        # If Mahoraga (300%+) has erased targets and ALL other characters are now gone -> vanish with defeat VFX!
+        if self._has_erased_someone and (now - self._last_erase_time) >= 1.4:
+            if not self.arena.is_alive("gojo") and not self.arena.is_alive("sukuna"):
+                self.trigger_death("ritual_complete")
+                return
 
         # If summoned by Sukuna and Sukuna dies/is defeated or closes -> Mahoraga dies too!
         if self.master == "sukuna":
