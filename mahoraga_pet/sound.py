@@ -129,6 +129,52 @@ def _gen_death() -> list[float]:
     return out
 
 
+def _gen_roar() -> list[float]:
+    """Colossal 670% Titan Mahoraga Apocalypse Roar: sub-bass quake + monstrous guttural scream + sonic boom."""
+    dur = 2.55
+    n = int(SAMPLE_RATE * dur)
+    rng = random.Random(670)
+    out: list[float] = []
+    lp = 0.0
+    bp = 0.0
+    for i in range(n):
+        t = i / SAMPLE_RATE
+        # Envelope: sharp inhale (0..0.18s) -> massive roar peak (0.18..1.75s) -> thunderous tail (1.75..2.55s)
+        if t < 0.18:
+            env = (t / 0.18) ** 1.5
+        elif t < 1.65:
+            env = 1.0 - 0.12 * ((t - 0.18) / 1.47)
+        else:
+            env = 0.88 * max(0.0, (dur - t) / (dur - 1.65)) ** 1.6
+
+        # Pitch contour: rising screech then descending monstrous bellow
+        f0 = 115.0 + 75.0 * math.exp(-((t - 0.38) ** 2) / 0.14) - 42.0 * (t / dur)
+        growl_mod = 0.65 + 0.35 * math.sin(2 * math.pi * (28.0 + 10.0 * math.sin(t * 5.0)) * t)
+
+        # Sub-bass earthquake + distorted vocal formants
+        sub = math.sin(2 * math.pi * (f0 * 0.45) * t) * 0.55
+        vocal = (
+            math.sin(2 * math.pi * f0 * t) * 0.45
+            + math.sin(2 * math.pi * (f0 * 2.03) * t) * 0.38
+            + math.sin(2 * math.pi * (f0 * 3.47) * t) * 0.25
+            + math.sin(2 * math.pi * (f0 * 5.15) * t) * 0.14
+        ) * growl_mod
+        # Soft-clip saturation for guttural anime kaiju roar texture
+        vocal = math.tanh(vocal * 2.4) * 0.65
+
+        # Filtered roaring air-blast noise
+        raw = rng.random() * 2 - 1
+        lp = lp * 0.78 + raw * 0.22
+        bp = bp * 0.92 + (raw - lp) * 0.08
+        blast = (lp * 0.55 + bp * 0.45) * (0.7 + 0.3 * growl_mod)
+
+        # Metallic Dharma Wheel resonant overtone shriek
+        chime = math.sin(2 * math.pi * (880.0 - 240.0 * (t / dur)) * t) * 0.12 * math.exp(-t * 1.1)
+
+        out.append(max(-0.98, min(0.98, (sub + vocal + blast + chime) * env * 0.95)))
+    return out
+
+
 def _play_mci_mp3(path: str, alias: str) -> None:
     try:
         mci = ctypes.windll.winmm.mciSendStringW
@@ -142,7 +188,7 @@ def _play_mci_mp3(path: str, alias: str) -> None:
 class MahoragaSoundBank:
     """Lightweight 22kHz Mono WAV sound effects for Mahoraga + custom anime summoning audio in sfx/custom/."""
 
-    NAMES = ("sword", "swim", "wheel_click", "prop_slow", "prop_med", "prop_fast", "death", "summon")
+    NAMES = ("sword", "swim", "wheel_click", "prop_slow", "prop_med", "prop_fast", "death", "summon", "roar")
 
     def __init__(self) -> None:
         self.enabled: bool = True
@@ -167,6 +213,7 @@ class MahoragaSoundBank:
             "prop_fast": lambda: _gen_propeller(28.0),
             "death": _gen_death,
             "summon": _gen_wheel_click,
+            "roar": _gen_roar,
         }
         self._fallback_paths: dict[str, str] = {}
         for name, gen in generators.items():

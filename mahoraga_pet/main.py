@@ -144,6 +144,8 @@ class MahoragaDesktopPet:
         self._master_missing_ticks = 0
         self._has_erased_someone = False
         self._last_erase_time = 0.0
+        self._roar_triggered = False
+        self._roar_until = 0.0
 
         self._anim_tick = 0
         self._walk_target_x: int | None = None
@@ -262,11 +264,16 @@ class MahoragaDesktopPet:
         self._next_auto_attack = min(self._next_auto_attack, time.perf_counter() + 11.5 / freq_mult)
         new_px = int(self.base_size * self.growth_scale)
         self._request_sprite_rebuild(new_px)
+        # 670% Passive: Apocalypse Roar — indiscriminately erases ALL opponents (even summoner Sukuna!)
+        if self.growth_scale >= 6.7 and not self._roar_triggered and not self.dead:
+            self._roar_triggered = True
+            self.root.after(80, self.trigger_apocalypse_roar)
 
     def _build_menu(self) -> None:
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="單擊：退魔之劍・劍氣", command=self.trigger_sword_wave)
         self.menu.add_command(label="雙擊：澀谷蝶泳突進攻擊", command=self.trigger_freestyle_swim)
+        self.menu.add_command(label="670% 被動：滅世怒吼（無差別抹除全場）", command=self.trigger_apocalypse_roar)
         self.menu.add_command(label="重置體型 (100%)", command=self._reset_growth)
         self.menu.add_separator()
         self.menu.add_checkbutton(label="自動攻擊最近目標", variable=self.auto_attack_var)
@@ -285,6 +292,7 @@ class MahoragaDesktopPet:
     def _reset_growth(self) -> None:
         self.growth_scale = 1.0
         self.adapt_count = 0
+        self._roar_triggered = False
         self._rebuild_sprites(self.base_size)
         self._say("體型已重置！", duration=1.5, color="#FFD23F")
 
@@ -482,6 +490,29 @@ class MahoragaDesktopPet:
         self._say(lbl, duration=1.8, color="#66F2FF")
         self.vfx.play_swim_charge(cx, cy, scale=self.growth_scale, duration=0.36)
 
+    def trigger_apocalypse_roar(self) -> None:
+        """670% Passive Skill: Cataclysmic Roar that indiscriminately erases ALL Sukuna & Gojo instances (even summoner!)."""
+        if self.dead:
+            return
+        now = time.perf_counter()
+        self._roar_until = now + 2.65
+        self._walk_target_x = None
+        self._swim_target = None
+        self._swim_target_info = None
+        self.state = "roar"
+        cx, cy = self._center_screen()
+        self._say("吼啊啊啊啊！！670% 滅世怒吼！！全部消失吧！！", duration=2.7, color="#FFE066")
+        self.sound.play("roar")
+
+        def _on_roar_impact() -> None:
+            if not self.dead:
+                self.arena.send_apocalypse_erase_all()
+                self._has_erased_someone = True
+                self._last_erase_time = time.perf_counter()
+
+        self.vfx.play_apocalypse_roar(cx, cy, on_impact=_on_roar_impact)
+        self._schedule_pose_reset(2680)
+
     def trigger_death(self, cause: str = "ultimate") -> None:
         if self.dead:
             return
@@ -506,14 +537,15 @@ class MahoragaDesktopPet:
         cx, cy = self._center_screen()
         self.arena.heartbeat(cx, cy)
 
-        # If Mahoraga (300%+) has erased targets and ALL other characters are now gone -> vanish with defeat VFX!
-        if self._has_erased_someone and (now - self._last_erase_time) >= 1.4:
+        # If Mahoraga (300%+/670% Roar) has erased targets and ALL other characters are now gone -> vanish with defeat VFX!
+        if self._has_erased_someone and now >= self._roar_until and (now - self._last_erase_time) >= 1.4:
             if not self.arena.is_alive("gojo") and not self.arena.is_alive("sukuna"):
                 self.trigger_death("ritual_complete")
                 return
 
         # If summoned by a specific master instance and that master dies/is defeated or closes -> Mahoraga dies too!
-        if self.master:
+        # (Wait until any active 670% Apocalypse Roar animation finishes so it isn't cut short when erasing Sukuna!)
+        if self.master and now >= self._roar_until:
             if self.arena.poll_master_died():
                 self.trigger_death("master_died")
                 return
@@ -716,7 +748,12 @@ class MahoragaDesktopPet:
         # ---- 4. Render Body + Rotating Golden Dharma Wheel + Speech Bubble ----
         bob_y = 0
         shake_x = 0
-        if self.state in ("slash_r", "slash_l"):
+        if now < self._roar_until or self.state == "roar":
+            frame_key = "slash_r" if (self._anim_tick // 3) % 2 == 0 else "slash_l"
+            shake_x = 12 if self._anim_tick % 2 == 0 else -12
+            bob_y = -10 + (6 if self._anim_tick % 2 == 0 else -6)
+            self.wheel_angle = (self.wheel_angle + 42.0) % 360.0
+        elif self.state in ("slash_r", "slash_l"):
             frame_key = self.state
             bob_y = int(math.sin(self._anim_tick * 0.5) * 2)
         elif self.state in ("swim_r", "swim_l"):

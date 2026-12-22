@@ -700,8 +700,15 @@ class ArenaLink:
         self._append_event(data, "erase_kill", target_id=target_id, now=now)
         _write_state(data)
 
+    def send_apocalypse_erase_all(self) -> None:
+        """670%+ Mahoraga Roar: indiscriminately erases ALL Sukuna & Gojo instances (even summoner!)."""
+        now = time.time()
+        data = _read_state()
+        self._append_event(data, "erase_kill", target_id="*", extra={"cause": "roar_670"}, now=now)
+        _write_state(data)
+
     def poll_erase_kill(self) -> bool:
-        """Return True ONLY if an erase_kill event was addressed specifically to self.id."""
+        """Return True if an erase_kill event was addressed to self.id or broadcast '*' (670% Roar)."""
         now = time.time()
         data = _read_state()
         events = data.get("events")
@@ -714,7 +721,9 @@ class ArenaLink:
             eid = str(ev.get("id", ""))
             if not eid or eid in self._seen_event_ids:
                 continue
-            if ev.get("target_id") != self.id:
+            if ev.get("by") == self.id:
+                continue
+            if ev.get("target_id") not in (self.id, "*"):
                 continue
             self._remember_event(eid)
             ev_ts = float(ev.get("ts", 0.0))

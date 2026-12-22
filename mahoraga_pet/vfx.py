@@ -472,3 +472,106 @@ class MahoragaVFXOverlay:
                     c.create_text(lx, ly - 105 - t * 18, text="魔虛羅・調伏消散", font=("Microsoft JhengHei UI", 16, "bold"), fill="#FFE066")
 
         self._add_effect({"start": time.perf_counter(), "duration": 2.65, "draw": draw, "on_done": on_complete})
+
+    # ------------------------------------------------------------------
+    # 4. 670% 被動技能：滅世怒吼（全螢幕金紅音爆衝擊波＋閃電＋無差別抹除全場！）
+    # ------------------------------------------------------------------
+    def play_apocalypse_roar(self, ox: int, oy: int, on_impact: Callable[[], None] | None = None) -> None:
+        lx, ly = self._to_local(ox, oy)
+        mcx, mcy = self._monitor_center_local(ox, oy)
+        max_r = max(self.sw, self.sh) * 1.35
+
+        rays = [
+            {
+                "ang": (i / 36.0) * math.tau + random.uniform(-0.04, 0.04),
+                "w": random.choice([3, 5, 8]),
+                "col": random.choice(["#FFF8CC", "#FFD23F", "#FF3B30", "#FFFFFF"]),
+            }
+            for i in range(36)
+        ]
+        bolts = []
+        for _ in range(16):
+            ang = random.uniform(0, math.tau)
+            pts = [lx, ly]
+            dist = 0.0
+            for _seg in range(8):
+                dist += random.uniform(90, 210)
+                j = random.uniform(-0.28, 0.28)
+                pts.extend([lx + math.cos(ang + j) * dist, ly + math.sin(ang + j) * dist])
+            bolts.append({"pts": pts, "t0": random.uniform(0.18, 1.55)})
+
+        impact_fired = [False]
+
+        def draw(t: float, eff: dict) -> None:
+            c = self.canvas
+            shake_x = random.randint(-20, 20) if (0.20 <= t <= 2.10) else 0
+            shake_y = random.randint(-20, 20) if (0.20 <= t <= 2.10) else 0
+
+            # Trigger indiscriminate erase-all at sonic-boom peak!
+            if t >= 0.62 and not impact_fired[0]:
+                impact_fired[0] = True
+                if on_impact:
+                    on_impact()
+
+            # Stage 1: Inhale compression ring (0.00 - 0.24s)
+            if t < 0.28:
+                inv = max(0.0, 1.0 - t / 0.28)
+                rr = 40 + inv * 320
+                c.create_oval(lx - rr, ly - rr, lx + rr, ly + rr, outline="#FFE066", width=8)
+                c.create_oval(lx - rr * 0.6, ly - rr * 0.6, lx + rr * 0.6, ly + rr * 0.6, outline="#FF2E52", width=5)
+
+            # Stage 2: Cataclysmic multi-ring sonic boom across ALL monitors (0.20 - 2.60s)
+            if t >= 0.20:
+                rt = t - 0.20
+                fade = max(0.0, 1.0 - rt / 2.40)
+
+                # Pulsing crimson-gold border across entire virtual screen
+                if rt < 1.95:
+                    bcol = "#FFF8CC" if (rt < 0.14 or int(rt * 22) % 3 == 0) else ("#FFD23F" if int(rt * 22) % 2 == 0 else "#FF1E42")
+                    c.create_rectangle(0, 0, self.sw, self.sh, outline=bcol, width=max(4, int(34 * fade)))
+
+                # Radial sonic speed-lines blasting outward from Mahoraga
+                if rt < 1.85:
+                    for ry in rays:
+                        r0 = 90 + (rt * 1400) % (max_r * 0.65)
+                        r1 = r0 + 260 * fade
+                        c.create_line(
+                            lx + math.cos(ry["ang"]) * r0 + shake_x,
+                            ly + math.sin(ry["ang"]) * r0 + shake_y,
+                            lx + math.cos(ry["ang"]) * r1 + shake_x,
+                            ly + math.sin(ry["ang"]) * r1 + shake_y,
+                            fill=ry["col"], width=max(1, int(ry["w"] * fade)),
+                        )
+
+                # 6 massive concentric sonic-boom shockwave rings sweeping every screen!
+                for ri in range(6):
+                    st = rt - ri * 0.16
+                    if 0.0 < st < 1.55:
+                        rad = st * max_r * 1.15
+                        col = ("#FFFFFF", "#FFE066", "#FF3B30", "#FFD23F", "#FF1E42", "#FFF8CC")[ri]
+                        rw = max(2, int(26 * (1.0 - st / 1.55)))
+                        c.create_oval(
+                            lx - rad + shake_x, ly - rad + shake_y,
+                            lx + rad + shake_x, ly + rad + shake_y,
+                            outline=col, width=rw,
+                        )
+
+                # Jagged divine-crimson lightning arcs
+                for b in bolts:
+                    bt = t - b["t0"]
+                    if 0.0 <= bt <= 0.28:
+                        c.create_line(*b["pts"], fill="#1A0404", width=11)
+                        c.create_line(*b["pts"], fill="#FFD23F", width=5)
+                        if bt < 0.10:
+                            c.create_line(*b["pts"], fill="#FFFFFF", width=2)
+
+                # Apocalyptic banner on Mahoraga's monitor
+                if rt < 2.15:
+                    bx, by = mcx + shake_x, int(self.sh * 0.20) + shake_y
+                    c.create_rectangle(bx - 430, by - 58, bx + 430, by + 58, fill="#160303", outline="#FFD23F", width=5)
+                    c.create_rectangle(bx - 420, by - 48, bx + 420, by + 48, fill="", outline="#FF1E42", width=2)
+                    c.create_text(bx, by - 22, text="6 7 0 %   完  全  適  應  ・  無  差  別  抹  除", font=("Microsoft JhengHei UI", 16, "bold"), fill="#FFD23F")
+                    c.create_text(bx + 4, by + 19, text="魔 虛 羅 ・ 滅 世 怒 吼", font=("Microsoft JhengHei UI", 38, "bold"), fill="#3D0404")
+                    c.create_text(bx, by + 16, text="魔 虛 羅 ・ 滅 世 怒 吼", font=("Microsoft JhengHei UI", 38, "bold"), fill="#FFF8CC")
+
+        self._add_effect({"start": time.perf_counter(), "duration": 2.65, "draw": draw})
