@@ -406,6 +406,8 @@ class GojoDesktopPet:
                 self._say("虛式・「茈」！！", duration=2.2, color="#E6B8FF")
                 if self.arena.get_opponent_pos() is not None:
                     self.arena.send_ultimate_defeat()
+                if self.arena.is_mahoraga_alive():
+                    self.arena.send_mahoraga_kill("hollow_purple")
 
         def on_done() -> None:
             self._cancel_job("_busy_failsafe_job")
@@ -462,6 +464,8 @@ class GojoDesktopPet:
         self._in_domain_clash = is_clash
         self._say("領域對決・無量空處！" if is_clash else "領域展開・無量空處", duration=2.6, color="#33E6FF")
         self.sound.play("void_open")
+        if self.arena.is_mahoraga_alive():
+            self.root.after(1200, lambda: self.arena.send_mahoraga_kill("void"))
         cx, cy = self._center_screen()
         self._cancel_job("_busy_failsafe_job")
 

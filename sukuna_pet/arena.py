@@ -1,9 +1,10 @@
-"""Cross-pet arena coordinator for Sukuna vs Gojo Satoru + auto YouTube 「雨愛 DJ版」 BGM."""
+"""Cross-pet arena coordinator for Sukuna, Gojo Satoru & Mahoraga + auto YouTube 「雨愛 DJ版」."""
 
 from __future__ import annotations
 
 import ctypes
 import json
+import math
 import os
 import random
 import re
@@ -22,10 +23,10 @@ def get_virtual_screen(root) -> tuple[int, int, int, int]:
     """Return (vx, vy, vw, vh) spanning all connected monitors on Windows."""
     try:
         u32 = ctypes.windll.user32
-        vx = u32.GetSystemMetrics(76)  # SM_XVIRTUALSCREEN
-        vy = u32.GetSystemMetrics(77)  # SM_YVIRTUALSCREEN
-        vw = u32.GetSystemMetrics(78)  # SM_CXVIRTUALSCREEN
-        vh = u32.GetSystemMetrics(79)  # SM_CYVIRTUALSCREEN
+        vx = u32.GetSystemMetrics(76)
+        vy = u32.GetSystemMetrics(77)
+        vw = u32.GetSystemMetrics(78)
+        vh = u32.GetSystemMetrics(79)
         if vw > 0 and vh > 0:
             return vx, vy, vw, vh
     except Exception:
@@ -82,10 +83,11 @@ def _write_state(data: dict) -> None:
 
 
 class ArenaLink:
-    """Tracks live positions of Sukuna & Gojo, triggers BGM on co-existence, and coordinates attacks."""
+    """Tracks live positions of Sukuna, Gojo & Mahoraga and coordinates skills, clashes & kills."""
 
-    def __init__(self, pet_name: str) -> None:
-        self.name = pet_name  # "sukuna" or "gojo"
+    def __init__(self, pet_name: str, master: str | None = None) -> None:
+        self.name = pet_name  # "sukuna", "gojo", or "mahoraga"
+        self.master = master  # "sukuna" if Mahoraga was summoned by Sukuna
         self.other = "gojo" if pet_name == "sukuna" else "sukuna"
         self.pid = os.getpid()
         self.coexisting = False
@@ -94,12 +96,20 @@ class ArenaLink:
         self._seen_hit_id: str = ""
         self._seen_force_id: str = ""
         self._seen_slash_id: str = ""
+        self._seen_maho_kill_id: str = ""
 
     def heartbeat(self, x: int, y: int) -> dict | None:
-        """Update own position and return opponent info if opponent is alive, else None."""
+        """Update own position. For Sukuna/Gojo, returns opponent info if alive."""
         now = time.time()
         data = _read_state()
-        data[self.name] = {"x": int(x), "y": int(y), "ts": now, "pid": self.pid}
+        entry: dict[str, object] = {"x": int(x), "y": int(y), "ts": now, "pid": self.pid}
+        if self.master:
+            entry["master"] = self.master
+        data[self.name] = entry
+
+        if self.name == "mahoraga":
+            _write_state(data)
+            return None
 
         other_info = data.get(self.other)
         other_alive = (
@@ -111,7 +121,6 @@ class ArenaLink:
         if other_alive:
             if not self.coexisting:
                 self.coexisting = True
-                # Only open YouTube once per co-existence session across both pets
                 last_bgm = float(data.get("bgm_session_ts", 0.0))
                 if now - last_bgm > 45.0:
                     data["bgm_session_ts"] = now
@@ -132,17 +141,51 @@ class ArenaLink:
             }
         return None
 
+    def is_alive(self, who: str) -> bool:
+        now = time.time()
+        data = _read_state()
+        info = data.get(who)
+        return isinstance(info, dict) and (now - float(info.get("ts", 0.0))) < 3.5
+
+    def is_mahoraga_alive(self) -> bool:
+        return self.is_alive("mahoraga")
+
     def get_opponent_pos(self) -> tuple[int, int] | None:
-        """Return opponent's live (x, y) if they are currently running, else None."""
         now = time.time()
         data = _read_state()
         other_info = data.get(self.other)
         if isinstance(other_info, dict) and (now - float(other_info.get("ts", 0.0))) < 3.5:
             return int(other_info["x"]), int(other_info["y"])
+        # If Sukuna/Gojo is alone with an enemy Mahoraga, target Mahoraga!
+        maho = data.get("mahoraga")
+        if (
+            self.name in ("sukuna", "gojo")
+            and isinstance(maho, dict)
+            and (now - float(maho.get("ts", 0.0))) < 3.5
+            and maho.get("master") != self.name
+        ):
+            return int(maho["x"]), int(maho["y"])
         return None
 
+    def get_closest_target(self, my_x: int, my_y: int, ignore_name: str | None = None) -> tuple[str, int, int] | None:
+        """For Mahoraga: find closest alive character among Sukuna & Gojo (excluding ignore_name)."""
+        now = time.time()
+        data = _read_state()
+        best: tuple[float, str, int, int] | None = None
+        for cand in ("sukuna", "gojo"):
+            if cand == self.name or cand == ignore_name:
+                continue
+            info = data.get(cand)
+            if isinstance(info, dict) and (now - float(info.get("ts", 0.0))) < 3.5:
+                tx, ty = int(info["x"]), int(info["y"])
+                d = math.hypot(tx - my_x, ty - my_y)
+                if best is None or d < best[0]:
+                    best = (d, cand, tx, ty)
+        if best is None:
+            return None
+        return best[1], best[2], best[3]
+
     def try_claim_attack_turn(self, cooldown_sec: float = 9.0) -> tuple[int, int] | None:
-        """Return opponent (x, y) if it's our turn to throw a skill at them, else None."""
         if not self.battle_enabled:
             return None
         now = time.time()
@@ -155,7 +198,6 @@ class ArenaLink:
         last_atk = data.get("last_attacker", "")
         elapsed = now - last_ts
 
-        # Alternate turns every cooldown_sec (or allow either after 16s)
         if elapsed < cooldown_sec:
             return None
         if last_atk == self.name and elapsed < cooldown_sec * 1.8:
@@ -167,7 +209,6 @@ class ArenaLink:
         return int(other_info["x"]), int(other_info["y"])
 
     def start_domain_clash(self, clash_duration: float = 4.6) -> dict | None:
-        """If opponent is alive, initiate a 4:6 (Gojo 40% / Sukuna 60%) Domain Clash!"""
         now = time.time()
         data = _read_state()
         other_info = data.get(self.other)
@@ -175,7 +216,6 @@ class ArenaLink:
             return None
 
         clash_id = f"{self.name}_{int(now * 1000)}"
-        # Exact 4:6 odds -> Gojo 40%, Sukuna 60%
         winner = "gojo" if random.random() < 0.40 else "sukuna"
         me_info = data.get(self.name) if isinstance(data.get(self.name), dict) else other_info
         mid_x = (int(me_info.get("x", other_info["x"])) + int(other_info["x"])) // 2
@@ -196,7 +236,6 @@ class ArenaLink:
         return clash
 
     def poll_domain_clash(self) -> dict | None:
-        """Return a newly started Domain Clash initiated by the opponent, if any."""
         now = time.time()
         data = _read_state()
         clash = data.get("domain_clash")
@@ -212,7 +251,6 @@ class ArenaLink:
         return clash
 
     def send_ultimate_defeat(self) -> None:
-        """Notify opponent that they were hit by our middle-click ultimate (World Slash / Hollow Purple)."""
         now = time.time()
         data = _read_state()
         data["ultimate_hit"] = {
@@ -224,7 +262,6 @@ class ArenaLink:
         _write_state(data)
 
     def poll_ultimate_defeat(self) -> bool:
-        """Return True if we were just defeated by the opponent's middle-click ultimate."""
         now = time.time()
         data = _read_state()
         hit = data.get("ultimate_hit")
@@ -236,14 +273,43 @@ class ArenaLink:
         self._seen_hit_id = hid
         return (now - float(hit.get("ts", 0.0))) < 4.0
 
+    def send_mahoraga_kill(self, cause: str) -> None:
+        """Broadcast a fatal Domain or Middle-Click Ultimate hit that vaporizes Mahoraga."""
+        now = time.time()
+        data = _read_state()
+        data["mahoraga_kill"] = {
+            "id": f"mk_{self.name}_{cause}_{int(now * 1000)}",
+            "by": self.name,
+            "cause": cause,
+            "ts": now,
+        }
+        _write_state(data)
+
+    def poll_mahoraga_kill(self) -> dict | None:
+        """For Mahoraga: return fatal kill event if hit by a Domain or Middle-Click Ultimate."""
+        now = time.time()
+        data = _read_state()
+        ev = data.get("mahoraga_kill")
+        if not isinstance(ev, dict):
+            return None
+        kid = str(ev.get("id", ""))
+        if not kid or kid == self._seen_maho_kill_id:
+            return None
+        self._seen_maho_kill_id = kid
+        if (now - float(ev.get("ts", 0.0))) > 4.0:
+            return None
+        # If summoned by Sukuna, Sukuna's own skills don't kill his own Mahoraga!
+        if self.master and ev.get("by") == self.master:
+            return None
+        return ev
+
     def send_force(self, kind: str, fx: int, fy: int) -> None:
-        """Broadcast a pull (Blue/蒼) or push (Red/赫) force centered at (fx, fy) to the opponent."""
         now = time.time()
         data = _read_state()
         data["force_event"] = {
             "id": f"frc_{kind}_{int(now * 1000)}",
             "target": self.other,
-            "kind": kind,  # "pull" or "push"
+            "kind": kind,
             "x": int(fx),
             "y": int(fy),
             "ts": now,
@@ -251,7 +317,6 @@ class ArenaLink:
         _write_state(data)
 
     def poll_force(self) -> dict | None:
-        """Return a new pull/push force event targeting us, if any."""
         now = time.time()
         data = _read_state()
         ev = data.get("force_event")
@@ -266,7 +331,6 @@ class ArenaLink:
         return None
 
     def send_slash_hit(self, skill: str) -> None:
-        """Notify Gojo that Sukuna threw Dismantle (解) or Cleave (捌) at him (can be blocked 50% by Infinity)."""
         now = time.time()
         data = _read_state()
         data["slash_hit"] = {
@@ -278,7 +342,6 @@ class ArenaLink:
         _write_state(data)
 
     def poll_slash_hit(self) -> str | None:
-        """Return skill name ('dismantle'/'cleave') if a slash just arrived at us, else None."""
         now = time.time()
         data = _read_state()
         ev = data.get("slash_hit")
@@ -293,7 +356,6 @@ class ArenaLink:
         return None
 
     def cleanup(self) -> None:
-        """Remove own presence when exiting."""
         try:
             data = _read_state()
             if isinstance(data.get(self.name), dict) and data[self.name].get("pid") == self.pid:

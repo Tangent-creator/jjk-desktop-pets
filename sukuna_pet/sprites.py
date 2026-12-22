@@ -156,6 +156,14 @@ def load_sukuna_sprites(size: int = 185) -> dict[str, Image.Image]:
     else:
         blob_full = idle_rgba
 
+    # Load Ten Shadows Mahoraga summoning pose (vertical stacked fists)
+    summon_path = os.path.join(ASSETS_DIR, "sukuna_summon.jpg")
+    if os.path.exists(summon_path):
+        sm = Image.open(summon_path).convert("RGB")
+        summon_rgba = _fit_bottom_center(_remove_green_bg(sm), target_w, target_h)
+    else:
+        summon_rgba = domain_rgba
+
     return {
         "idle": _to_chroma(idle_rgba),
         "walk_1": _to_chroma(walk_1_rgba),
@@ -166,6 +174,7 @@ def load_sukuna_sprites(size: int = 185) -> dict[str, Image.Image]:
         "domain": _to_chroma(domain_rgba),
         "fuga": _to_chroma(fuga_rgba),
         "blob": _to_chroma(blob_full),
+        "summon": _to_chroma(summon_rgba),
     }
 
 

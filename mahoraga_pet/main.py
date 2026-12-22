@@ -1,0 +1,543 @@
+"""八握劍 異戒神將 魔虛羅桌寵 (Mahoraga Desktop Pet)
+
+操作方式：
+  - 單擊左鍵：退魔之劍・揮劍釋放劍氣（攻擊最近角色；被宿儺召喚時只打五條悟）
+  - 雙擊左鍵：自由泳突進靠近目標並斬擊！
+  - 按住中鍵（滾輪）：法輪螺旋槳加速旋轉（按越久轉越快＋螺旋槳音效！）
+  - 頭上法輪每 6.7 秒自動轉動一次，每轉一次體型增大 3%！
+  - 左鍵拖曳：移動位置（支援多螢幕跨屏）
+  - 被領域展開或中鍵大招擊中：播放死亡動畫（只剩法輪滾落在地後消失）
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import math
+import random
+import time
+import tkinter as tk
+from PIL import ImageTk
+
+from arena import ArenaLink, get_virtual_screen
+from sound import MahoragaSoundBank
+from sprites import CHROMA_KEY_HEX, load_mahoraga_sprites
+from vfx import MahoragaVFXOverlay
+
+
+def _enable_dpi_awareness() -> None:
+    try:
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+
+
+class MahoragaDesktopPet:
+    DOUBLE_CLICK_MS = 260
+    DRAG_THRESHOLD_PX = 7
+    WHEEL_INTERVAL_SEC = 6.7
+    MAX_SCALE = 2.40  # Cap adaptation growth at 240% so it stays playable
+
+    def __init__(self, master: str | None = None, spawn_x: int | None = None, spawn_y: int | None = None) -> None:
+        _enable_dpi_awareness()
+
+        self.master = master  # "sukuna" if summoned by Sukuna, else None
+        self.root = tk.Tk()
+        self.root.title("魔虛羅桌寵")
+        self.root.overrideredirect(True)
+        self.root.attributes("-topmost", True)
+        self.root.attributes("-transparentcolor", CHROMA_KEY_HEX)
+        self.root.configure(bg=CHROMA_KEY_HEX)
+
+        self.pw = self.root.winfo_screenwidth()
+        self.ph = self.root.winfo_screenheight()
+        self.vx, self.vy, self.sw, self.sh = get_virtual_screen(self.root)
+
+        self.base_size = 190
+        self.growth_scale = 1.0
+        self.adapt_count = 0
+        self.pad_top = 86  # Space for speech bubble + floating rotating Dharma Wheel above head!
+        self.pad_side = 36
+
+        self.sprites: dict[str, ImageTk.PhotoImage] = {}
+        self.wheel_frames: list[ImageTk.PhotoImage] = []
+        self.canvas = tk.Canvas(
+            self.root,
+            bg=CHROMA_KEY_HEX,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        )
+        self.canvas.pack(fill="both", expand=True)
+
+        self._rebuild_sprites(self.base_size)
+
+        if spawn_x is not None and spawn_y is not None:
+            self.x = max(self.vx, min(self.vx + self.sw - self.win_w, spawn_x - self.win_w // 2))
+            self.y = max(self.vy, min(self.vy + self.sh - self.win_h, spawn_y - self.win_h // 2))
+        else:
+            self.x = int(self.pw // 2 - self.win_w // 2)
+            self.y = int(self.ph - self.win_h - 60)
+        self.root.geometry(f"{self.win_w}x{self.win_h}+{self.x}+{self.y}")
+
+        self.sound = MahoragaSoundBank()
+        self.vfx = MahoragaVFXOverlay(self.root, on_raise_pet=self._lift_pet)
+        self.arena = ArenaLink("mahoraga", master=master)
+
+        self.state = "idle"  # idle, walk, slash_r, slash_l, swim_r, swim_l
+        self.dead = False
+        self.wander_var = tk.BooleanVar(value=True)
+        self.sound_var = tk.BooleanVar(value=True)
+        self.auto_attack_var = tk.BooleanVar(value=True)
+
+        self.speech_text = ""
+        self.speech_until = 0.0
+        self.speech_color = "#FFD23F"
+
+        # Dharma Wheel rotation & middle-click propeller acceleration!
+        self.wheel_angle = 0.0
+        self._wheel_target_angle = 0.0
+        self._next_auto_turn = time.perf_counter() + self.WHEEL_INTERVAL_SEC
+        self._propeller_held = False
+        self._propeller_speed = 0.0  # deg/sec
+        self._propeller_accum_deg = 0.0
+        self._propeller_tier = 0  # 0=off, 1=slow, 2=med, 3=fast
+
+        # Freestyle Swimming charge state
+        self._swim_target: tuple[int, int] | None = None
+        self._swim_splash_tick = 0
+
+        # Gesture state
+        self._press_x = 0
+        self._press_y = 0
+        self._win_start_x = 0
+        self._win_start_y = 0
+        self._dragging = False
+        self._single_click_job: str | None = None
+        self._pose_reset_job: str | None = None
+
+        self._anim_tick = 0
+        self._walk_target_x: int | None = None
+        self._next_wander = time.perf_counter() + random.uniform(4.0, 8.0)
+        self._last_arena_tick = 0.0
+        self._next_auto_attack = time.perf_counter() + random.uniform(7.5, 11.5)
+
+        self.canvas.bind("<ButtonPress-1>", self._on_press)
+        self.canvas.bind("<B1-Motion>", self._on_motion)
+        self.canvas.bind("<ButtonRelease-1>", self._on_release)
+        self.canvas.bind("<ButtonPress-2>", self._on_middle_press)
+        self.canvas.bind("<ButtonRelease-2>", self._on_middle_release)
+        self.canvas.bind("<ButtonPress-3>", self._show_menu)
+        self.root.protocol("WM_DELETE_WINDOW", self._quit)
+
+        self._build_menu()
+        if master == "sukuna":
+            self._say("宿儺召喚！目標：五條悟！", duration=3.0, color="#FFD23F")
+        else:
+            self._say("八握劍 異戒神將 魔虛羅", duration=2.8, color="#FFD23F")
+        self._animate()
+
+    def _quit(self) -> None:
+        self.sound.stop()
+        self.arena.cleanup()
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
+    def _lift_pet(self) -> None:
+        if self.dead:
+            return
+        try:
+            self.root.lift()
+            self.root.attributes("-topmost", True)
+        except Exception:
+            pass
+
+    def _rebuild_sprites(self, size: int) -> None:
+        old_bottom = (self.y + self.win_h) if hasattr(self, "win_h") else None
+        old_cx = (self.x + self.win_w // 2) if hasattr(self, "win_w") else None
+
+        bodies, wheels = load_mahoraga_sprites(size)
+        self.sprites = {k: ImageTk.PhotoImage(v) for k, v in bodies.items()}
+        self.wheel_frames = [ImageTk.PhotoImage(w) for w in wheels]
+        sample = next(iter(bodies.values()))
+        self.sprite_w, self.sprite_h = sample.size
+        self.wheel_sz = wheels[0].size[0]
+        self.pad_top = max(72, int(self.wheel_sz * 0.72) + 34)
+        self.win_w = self.sprite_w + self.pad_side * 2
+        self.win_h = self.sprite_h + self.pad_top + 14
+        self.canvas.configure(width=self.win_w, height=self.win_h)
+
+        if old_bottom is not None and old_cx is not None:
+            # Keep feet planted on the ground as Mahoraga grows larger!
+            self.x = max(self.vx, min(self.vx + self.sw - self.win_w, old_cx - self.win_w // 2))
+            self.y = max(self.vy, min(self.vy + self.sh - self.win_h, old_bottom - self.win_h))
+            self.root.geometry(f"{self.win_w}x{self.win_h}+{self.x}+{self.y}")
+
+    def _grow_adaptation(self) -> None:
+        """Each Dharma Wheel turn increases Mahoraga's size by +3%!"""
+        self.adapt_count += 1
+        if self.growth_scale < self.MAX_SCALE:
+            self.growth_scale = min(self.MAX_SCALE, self.growth_scale * 1.03)
+            new_px = int(self.base_size * self.growth_scale)
+            self._rebuild_sprites(new_px)
+
+    def _build_menu(self) -> None:
+        self.menu = tk.Menu(self.root, tearoff=0)
+        self.menu.add_command(label="單擊：退魔之劍・劍氣", command=self.trigger_sword_wave)
+        self.menu.add_command(label="雙擊：自由泳突進攻擊", command=self.trigger_freestyle_swim)
+        self.menu.add_command(label="重置體型 (100%)", command=self._reset_growth)
+        self.menu.add_separator()
+        self.menu.add_checkbutton(label="自動攻擊最近目標", variable=self.auto_attack_var)
+        self.menu.add_checkbutton(label="自由散步模式", variable=self.wander_var)
+        self.menu.add_checkbutton(label="開啟音效", variable=self.sound_var, command=self._toggle_sound)
+        self.menu.add_separator()
+        self.menu.add_command(label="離開魔虛羅桌寵", command=self._quit)
+
+    def _reset_growth(self) -> None:
+        self.growth_scale = 1.0
+        self.adapt_count = 0
+        self._rebuild_sprites(self.base_size)
+        self._say("體型已重置！", duration=1.5, color="#FFD23F")
+
+    def _toggle_sound(self) -> None:
+        self.sound.enabled = self.sound_var.get()
+        if not self.sound.enabled:
+            self.sound.stop()
+
+    def _show_menu(self, event: tk.Event) -> None:
+        if self.dead:
+            return
+        try:
+            self.menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.menu.grab_release()
+
+    def _say(self, text: str, duration: float = 1.8, color: str = "#FFD23F") -> None:
+        self.speech_text = text
+        self.speech_until = time.perf_counter() + duration
+        self.speech_color = color
+
+    def _center_screen(self) -> tuple[int, int]:
+        try:
+            return (
+                self.root.winfo_rootx() + self.win_w // 2,
+                self.root.winfo_rooty() + self.pad_top + self.sprite_h // 2,
+            )
+        except Exception:
+            return (self.x + self.win_w // 2, self.y + self.pad_top + self.sprite_h // 2)
+
+    def _find_target(self) -> tuple[str | None, int, int]:
+        cx, cy = self._center_screen()
+        ignore = self.master if self.master == "sukuna" else None
+        hit = self.arena.get_closest_target(cx, cy, ignore_name=ignore)
+        if hit is not None:
+            return hit[0], hit[1], hit[2]
+        # Random fallback target on screen
+        tx = random.randint(self.vx + 180, max(self.vx + 190, self.vx + self.sw - 180))
+        ty = random.randint(self.vy + 160, max(self.vy + 170, self.vy + self.sh - 160))
+        return None, tx, ty
+
+    # ------------------------------------------------------------------
+    # Input Handlers: Click (Sword Wave), Double-Click (Freestyle Swim), Middle-Hold (Propeller!)
+    # ------------------------------------------------------------------
+    def _cancel_job(self, attr: str) -> None:
+        job = getattr(self, attr)
+        if job is not None:
+            try:
+                self.root.after_cancel(job)
+            except Exception:
+                pass
+            setattr(self, attr, None)
+
+    def _on_press(self, event: tk.Event) -> None:
+        if self.dead:
+            return
+        self._press_x = event.x_root
+        self._press_y = event.y_root
+        self._win_start_x = self.x
+        self._win_start_y = self.y
+        self._dragging = False
+        self._walk_target_x = None
+        self._swim_target = None
+
+    def _on_motion(self, event: tk.Event) -> None:
+        if self.dead:
+            return
+        dx = event.x_root - self._press_x
+        dy = event.y_root - self._press_y
+        if not self._dragging and math.hypot(dx, dy) >= self.DRAG_THRESHOLD_PX:
+            self._dragging = True
+            self._cancel_job("_single_click_job")
+            self.state = "idle"
+        if self._dragging:
+            self.x = max(self.vx - 20, min(self.vx + self.sw - self.win_w + 20, self._win_start_x + dx))
+            self.y = max(self.vy - 20, min(self.vy + self.sh - self.win_h + 20, self._win_start_y + dy))
+            self.root.geometry(f"+{self.x}+{self.y}")
+
+    def _on_release(self, event: tk.Event) -> None:
+        if self.dead:
+            return
+        if self._dragging:
+            self._dragging = False
+            return
+        if self._single_click_job is not None:
+            self._cancel_job("_single_click_job")
+            self.trigger_freestyle_swim()
+        else:
+            self._single_click_job = self.root.after(self.DOUBLE_CLICK_MS, self._fire_single_click)
+
+    def _fire_single_click(self) -> None:
+        self._single_click_job = None
+        if not self.dead:
+            self.trigger_sword_wave()
+
+    def _on_middle_press(self, event: tk.Event) -> None:
+        if self.dead:
+            return
+        self._propeller_held = True
+        self._propeller_speed = max(self._propeller_speed, 240.0)
+        self._propeller_tier = 1
+        self.sound.play("prop_slow", loop=True)
+        self._say("法輪加速！螺旋槳模式！", duration=2.0, color="#FFE066")
+
+    def _on_middle_release(self, event: tk.Event) -> None:
+        self._propeller_held = False
+        self._propeller_tier = 0
+        self.sound.stop()
+
+    # ------------------------------------------------------------------
+    # Skills: Sword Wave / Freestyle Swimming / Death Wheel Roll
+    # ------------------------------------------------------------------
+    def _schedule_pose_reset(self, delay_ms: int) -> None:
+        self._cancel_job("_pose_reset_job")
+
+        def _reset() -> None:
+            self._pose_reset_job = None
+            if not self.dead and self._swim_target is None:
+                self.state = "idle"
+
+        self._pose_reset_job = self.root.after(delay_ms, _reset)
+
+    def trigger_sword_wave(self) -> None:
+        if self.dead:
+            return
+        cx, cy = self._center_screen()
+        t_name, tx, ty = self._find_target()
+        self.state = "slash_l" if tx < cx else "slash_r"
+        lbl = f"退魔之劍！瞄準{'五條悟' if t_name == 'gojo' else '宿儺'}！" if t_name else "退魔之劍・劍氣！"
+        self._say(lbl, duration=1.2, color="#FFE066")
+        self.sound.play("sword")
+        self.vfx.play_sword_wave(cx, cy, tx, ty)
+        self._schedule_pose_reset(680)
+
+    def trigger_freestyle_swim(self) -> None:
+        if self.dead:
+            return
+        cx, cy = self._center_screen()
+        t_name, tx, ty = self._find_target()
+        self._walk_target_x = None
+        self._swim_target = (tx, ty)
+        self.state = "swim_l" if tx < cx else "swim_r"
+        lbl = f"自由泳突進！追擊{'五條悟' if t_name == 'gojo' else '宿儺'}！" if t_name else "澀谷自由泳！！"
+        self._say(lbl, duration=2.2, color="#66F2FF")
+        self.sound.play("swim")
+
+    def trigger_death(self, cause: str = "ultimate") -> None:
+        if self.dead:
+            return
+        self.dead = True
+        self._propeller_held = False
+        self._swim_target = None
+        self.sound.stop()
+        cx, cy = self._center_screen()
+        # Hide Mahoraga's body immediately — only the golden Dharma Wheel remains and rolls away!
+        self.root.withdraw()
+        self.sound.play("death")
+        self.arena.cleanup()
+        self.vfx.play_death_wheel_roll(cx, cy, on_complete=self._quit)
+
+    # ------------------------------------------------------------------
+    # Main Loop: Wheel Rotation, +3% Growth, Freestyle Swim, Arena Polling
+    # ------------------------------------------------------------------
+    def _tick_arena(self, now: float) -> None:
+        if now - self._last_arena_tick < 0.45:
+            return
+        self._last_arena_tick = now
+        cx, cy = self._center_screen()
+        self.arena.heartbeat(cx, cy)
+
+        # Check if vaporized by a Domain Expansion or Middle-Click Ultimate!
+        kill = self.arena.poll_mahoraga_kill()
+        if kill is not None:
+            self.trigger_death(str(kill.get("cause", "ultimate")))
+            return
+
+        # Periodic autonomous attacks against closest opponent (or Gojo only if summoned by Sukuna)
+        if (
+            self.auto_attack_var.get()
+            and not self._dragging
+            and self._swim_target is None
+            and now >= self._next_auto_attack
+        ):
+            ignore = self.master if self.master == "sukuna" else None
+            if self.arena.get_closest_target(cx, cy, ignore_name=ignore) is not None:
+                self._next_auto_attack = now + random.uniform(7.5, 11.5)
+                if random.random() < 0.55:
+                    self.trigger_sword_wave()
+                else:
+                    self.trigger_freestyle_swim()
+
+    def _animate(self) -> None:
+        if self.dead:
+            return
+        now = time.perf_counter()
+        dt = 0.033
+        self._anim_tick += 1
+        self._tick_arena(now)
+
+        # ---- 1. Dharma Wheel Rotation & +3% Adaptation Growth ----
+        if self._propeller_held:
+            # Accelerate continuously the longer middle button is held!
+            self._propeller_speed = min(2800.0, self._propeller_speed + 420.0 * dt)
+            step_deg = self._propeller_speed * dt
+            self.wheel_angle = (self.wheel_angle + step_deg) % 360.0
+            self._wheel_target_angle = self.wheel_angle
+            self._propeller_accum_deg += step_deg
+
+            # Upgrade propeller sound tier as RPM climbs!
+            if self._propeller_speed >= 1500.0 and self._propeller_tier < 3:
+                self._propeller_tier = 3
+                self.sound.play("prop_fast", loop=True)
+                self._say("法輪超載！！要起飛了！！", duration=1.5, color="#FFF066")
+            elif self._propeller_speed >= 750.0 and self._propeller_tier < 2:
+                self._propeller_tier = 2
+                self.sound.play("prop_med", loop=True)
+
+            # Every full 360-degree turn grows Mahoraga by +3%!
+            if self._propeller_accum_deg >= 360.0:
+                self._propeller_accum_deg -= 360.0
+                self._grow_adaptation()
+                pct = int(round(self.growth_scale * 100))
+                self._say(f"法輪轉動！體型 {pct}%！", duration=1.0, color="#FFE066")
+        else:
+            if self._propeller_speed > 12.0:
+                # Smooth spin-down after releasing middle button
+                self.wheel_angle = (self.wheel_angle + self._propeller_speed * dt) % 360.0
+                self._wheel_target_angle = self.wheel_angle
+                self._propeller_speed *= 0.86
+            else:
+                self._propeller_speed = 0.0
+                # Automatic 6.7-second adaptation turn (+3% growth each turn!)
+                if now >= self._next_auto_turn:
+                    self._next_auto_turn = now + self.WHEEL_INTERVAL_SEC
+                    self._wheel_target_angle = self.wheel_angle + 45.0
+                    self.sound.play("wheel_click")
+                    self._grow_adaptation()
+                    pct = int(round(self.growth_scale * 100))
+                    self._say(f"喀鏘！適應完畢（體型 {pct}%）", duration=1.6, color="#FFD23F")
+
+                diff_ang = self._wheel_target_angle - self.wheel_angle
+                if abs(diff_ang) > 0.5:
+                    self.wheel_angle += diff_ang * 0.25
+
+        # ---- 2. Freestyle Swimming Movement toward target! ----
+        if self._swim_target is not None and not self._dragging:
+            tx, ty = self._swim_target
+            cx, cy = self._center_screen()
+            dx, dy = tx - cx, ty - cy
+            dist = math.hypot(dx, dy)
+            if dist <= 45:
+                self._swim_target = None
+                self.vfx.play_swim_burst(tx, ty)
+                self.trigger_sword_wave()
+            else:
+                speed = 14.0
+                self.x = int(max(self.vx, min(self.vx + self.sw - self.win_w, self.x + (dx / dist) * speed)))
+                self.y = int(max(self.vy, min(self.vy + self.sh - self.win_h, self.y + (dy / dist) * speed)))
+                self.root.geometry(f"+{self.x}+{self.y}")
+                self.state = "swim_l" if dx < 0 else "swim_r"
+                self._swim_splash_tick += 1
+                if self._swim_splash_tick % 5 == 0:
+                    self.vfx.play_swim_burst(cx, cy)
+
+        # ---- 3. Autonomous Wandering across all monitors ----
+        elif (
+            self.wander_var.get()
+            and not self._dragging
+            and self.state in ("idle", "walk")
+        ):
+            if self._walk_target_x is None and now >= self._next_wander:
+                margin = 60
+                self._walk_target_x = random.randint(
+                    self.vx + margin, max(self.vx + margin + 10, self.vx + self.sw - self.win_w - margin)
+                )
+                self.state = "walk"
+            elif self._walk_target_x is not None:
+                diff = self._walk_target_x - self.x
+                if abs(diff) <= 3:
+                    self._walk_target_x = None
+                    self.state = "idle"
+                    self._next_wander = now + random.uniform(4.5, 9.5)
+                else:
+                    self.x += 3 if diff > 0 else -3
+                    self.root.geometry(f"+{self.x}+{self.y}")
+
+        # ---- 4. Render Body + Rotating Golden Dharma Wheel + Speech Bubble ----
+        bob_y = 0
+        if self.state in ("slash_r", "slash_l"):
+            frame_key = self.state
+            bob_y = int(math.sin(self._anim_tick * 0.5) * 2)
+        elif self.state in ("swim_r", "swim_l"):
+            frame_key = self.state
+            bob_y = int(math.sin(self._anim_tick * 0.7) * 6)
+        elif self.state == "walk":
+            frame_key = "walk_1" if (self._anim_tick // 7) % 2 == 0 else "walk_2"
+            bob_y = -abs(int(math.sin(self._anim_tick * 0.4) * 5))
+        else:
+            frame_key = "idle"
+            bob_y = int(math.sin(self._anim_tick * 0.12) * 3)
+
+        c = self.canvas
+        c.delete("all")
+
+        # Floating rotating Golden Dharma Wheel above Mahoraga's head!
+        w_idx = int((self.wheel_angle % 360.0) // 15) % len(self.wheel_frames)
+        wheel_x = self.win_w // 2
+        wheel_y = self.pad_top - int(self.wheel_sz * 0.18) + bob_y
+        c.create_image(wheel_x, wheel_y, image=self.wheel_frames[w_idx], anchor="center")
+
+        # Mahoraga body sprite
+        c.create_image(self.win_w // 2, self.pad_top + bob_y, image=self.sprites[frame_key], anchor="n")
+
+        # Speech bubble at top
+        if self.speech_text and now < self.speech_until:
+            bx = self.win_w // 2
+            by = 18
+            tw = max(72, len(self.speech_text) * 15 + 24)
+            tw = min(tw, self.win_w - 6)
+            c.create_rectangle(bx - tw // 2, by - 14, bx + tw // 2, by + 13, fill="#1A1405", outline=self.speech_color, width=2)
+            c.create_text(bx, by - 1, text=self.speech_text, font=("Microsoft JhengHei UI", 10, "bold"), fill="#FFFCE6")
+
+        self.root.after(33, self._animate)
+
+    def run(self) -> None:
+        self.root.mainloop()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--summoned-by", default=None)
+    parser.add_argument("--spawn-x", type=int, default=None)
+    parser.add_argument("--spawn-y", type=int, default=None)
+    args = parser.parse_args()
+    MahoragaDesktopPet(master=args.summoned_by, spawn_x=args.spawn_x, spawn_y=args.spawn_y).run()

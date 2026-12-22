@@ -14,6 +14,8 @@ import ctypes
 import math
 import os
 import random
+import subprocess
+import sys
 import time
 import tkinter as tk
 import webbrowser
@@ -128,7 +130,7 @@ class SukunaDesktopPet:
 
         # Bindings
         self.canvas.bind("<ButtonPress-1>", self._on_press)
-        self.canvas.bind("<Shift-ButtonPress-1>", lambda _e: self.trigger_world_slash())
+        self.canvas.bind("<Shift-ButtonPress-1>", lambda _e: self.trigger_summon_mahoraga())
         self.canvas.bind("<ButtonPress-2>", lambda _e: self.trigger_world_slash())
         self.canvas.bind("<B1-Motion>", self._on_motion)
         self.canvas.bind("<ButtonRelease-1>", self._on_release)
@@ -168,7 +170,8 @@ class SukunaDesktopPet:
         self.menu = tk.Menu(self.root, tearoff=0)
         self.menu.add_command(label="單擊：解 (Dismantle)", command=self.trigger_dismantle)
         self.menu.add_command(label="雙擊：捌 (Cleave)", command=self.trigger_cleave)
-        self.menu.add_command(label="中鍵 / Shift+左鍵：蓄力吟唱「空間斬」", command=self.trigger_world_slash)
+        self.menu.add_command(label="中鍵：蓄力吟唱「空間斬」", command=self.trigger_world_slash)
+        self.menu.add_command(label="Shift+左鍵：召喚「魔虛羅」(最多1隻)", command=self.trigger_summon_mahoraga)
         self.menu.add_command(label="長按：伏魔御廚子 → 竈開", command=self.trigger_domain)
         self.menu.add_separator()
         self.menu.add_checkbutton(label="宿儺 vs 五條悟 自動互打", variable=self.battle_var, command=self._toggle_battle)
@@ -383,6 +386,45 @@ class SukunaDesktopPet:
             self.root.after(240, lambda: self.arena.send_slash_hit("cleave"))
         self._schedule_pose_reset(950)
 
+    def trigger_summon_mahoraga(self) -> None:
+        """Shift + Left-Click: Vertical stacked-fist Ten Shadows summon for Mahoraga (max 1 alive)."""
+        if self.busy or self._is_defeated():
+            return
+        if self.arena.is_mahoraga_alive():
+            self._say("魔虛羅已經在場上了！", duration=1.8, color="#FFD23F")
+            return
+
+        # Locate sibling mahoraga_pet/main.py
+        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        maho_main = os.path.join(base_dir, "mahoraga_pet", "main.py")
+        if not os.path.exists(maho_main):
+            self._say("找不到魔虛羅檔案！", duration=1.8, color="#FF2E52")
+            return
+
+        self.state = "summon"
+        self._walk_target_x = None
+        self._say("布瑠部由良由良…魔虛羅！", duration=2.2, color="#FFD23F")
+        self.sound.play("domain")
+
+        cx, cy = self._center_screen()
+        spawn_x = cx - 220 if cx > self.vx + 260 else cx + 220
+        spawn_y = cy
+
+        def _spawn() -> None:
+            py_exe = sys.executable
+            pyw = py_exe.replace("python.exe", "pythonw.exe")
+            exe = pyw if os.path.exists(pyw) else py_exe
+            try:
+                subprocess.Popen(
+                    [exe, maho_main, "--summoned-by", "sukuna", "--spawn-x", str(spawn_x), "--spawn-y", str(spawn_y)],
+                    cwd=os.path.dirname(maho_main),
+                )
+            except Exception:
+                pass
+
+        self.root.after(420, _spawn)
+        self._schedule_pose_reset(1450)
+
     def trigger_world_slash(self) -> None:
         if self.busy or time.perf_counter() < self._blob_until:
             return
@@ -417,6 +459,8 @@ class SukunaDesktopPet:
                 self._say("斬斷世界之「解」！！", duration=2.0, color="#FF1E42")
                 if self.arena.get_opponent_pos() is not None:
                     self.arena.send_ultimate_defeat()
+                if self.arena.is_mahoraga_alive():
+                    self.arena.send_mahoraga_kill("world_slash")
 
         def on_done() -> None:
             self._cancel_job("_busy_failsafe_job")
@@ -464,6 +508,8 @@ class SukunaDesktopPet:
         sukuna_wins = bool(is_clash and clash.get("winner") == "sukuna")
         self._say("領域對決・伏魔御廚子！" if is_clash else "領域展開・伏魔御廚子", duration=2.6, color="#FF1E42")
         self.sound.play("domain_open")
+        if self.arena.is_mahoraga_alive():
+            self.root.after(1400, lambda: self.arena.send_mahoraga_kill("domain"))
         cx, cy = self._center_screen()
 
         self._cancel_job("_busy_failsafe_job")
@@ -612,7 +658,7 @@ class SukunaDesktopPet:
         elif self.state == "blob":
             self.state = "idle"
             frame_key = "idle"
-        elif self.state in ("dismantle", "cleave", "charge", "domain", "fuga"):
+        elif self.state in ("dismantle", "cleave", "charge", "domain", "fuga", "summon"):
             frame_key = self.state
             bob_y = int(math.sin(self._anim_tick * 0.45) * 2)
         elif self.state == "walk":
