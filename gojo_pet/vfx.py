@@ -132,6 +132,30 @@ class GojoVFXOverlay:
         except Exception:
             return x - self.vx, y - self.vy
 
+    def _monitor_center_local(self, global_x: int, global_y: int) -> tuple[int, int]:
+        """Return the canvas-local (cx, cy) of the monitor containing (global_x, global_y)."""
+        try:
+            class POINT(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+            class RECT(ctypes.Structure):
+                _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+            class MONITORINFO(ctypes.Structure):
+                _fields_ = [("cbSize", ctypes.c_ulong), ("rcMonitor", RECT), ("rcWork", RECT), ("dwFlags", ctypes.c_ulong)]
+
+            hm = ctypes.windll.user32.MonitorFromPoint(POINT(int(global_x), int(global_y)), 2)
+            mi = MONITORINFO()
+            mi.cbSize = ctypes.sizeof(MONITORINFO)
+            if ctypes.windll.user32.GetMonitorInfoW(hm, ctypes.byref(mi)):
+                mcx = (mi.rcMonitor.left + mi.rcMonitor.right) // 2
+                mcy = (mi.rcMonitor.top + mi.rcMonitor.bottom) // 2
+                return self._to_local(mcx, mcy)
+        except Exception:
+            pass
+        lx, ly = self._to_local(global_x, global_y)
+        return max(320, min(self.sw - 320, lx)), self.sh // 2
+
     def play_blue(self, ox: int, oy: int, tx: int, ty: int) -> None:
         ox, oy = self._to_local(ox, oy)
         tx, ty = self._to_local(tx, ty)
@@ -256,9 +280,8 @@ class GojoVFXOverlay:
         on_phase: Callable[[str], None] | None = None,
         on_complete: Callable[[], None] | None = None,
     ) -> None:
+        cx, cy = self._monitor_center_local(origin_x, origin_y)
         origin_x, origin_y = self._to_local(origin_x, origin_y)
-        cx = -self.vx + self.pw // 2
-        cy = -self.vy + self.ph // 2
         if target_x is not None and target_y is not None:
             ltx, lty = self._to_local(target_x, target_y)
             beam_ang = math.atan2(lty - origin_y, ltx - origin_x)
