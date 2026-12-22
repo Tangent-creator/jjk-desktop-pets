@@ -113,6 +113,15 @@ class ArenaLink:
             }
         return None
 
+    def get_opponent_pos(self) -> tuple[int, int] | None:
+        """Return opponent's live (x, y) if they are currently running, else None."""
+        now = time.time()
+        data = _read_state()
+        other_info = data.get(self.other)
+        if isinstance(other_info, dict) and (now - float(other_info.get("ts", 0.0))) < 3.5:
+            return int(other_info["x"]), int(other_info["y"])
+        return None
+
     def try_claim_attack_turn(self, cooldown_sec: float = 9.0) -> tuple[int, int] | None:
         """Return opponent (x, y) if it's our turn to throw a skill at them, else None."""
         if not self.battle_enabled:

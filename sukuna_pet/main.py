@@ -339,6 +339,8 @@ class SukunaDesktopPet:
         self._say(quote, duration=0.95, color="#FF3B5C")
         self.sound.play("dismantle")
         cx, cy = self._center_screen()
+        if target is None:
+            target = self.arena.get_opponent_pos()
         tx, ty = target if target else self._random_target(160, 140)
         self.vfx.play_dismantle(cx, cy, tx, ty)
         self._schedule_pose_reset(650)
@@ -350,6 +352,8 @@ class SukunaDesktopPet:
         self._say(quote, duration=1.05, color="#FF1E42")
         self.sound.play("cleave")
         cx, cy = self._center_screen()
+        if target is None:
+            target = self.arena.get_opponent_pos()
         tx, ty = target if target else self._random_target(220, 200)
         self.vfx.play_cleave(cx, cy, tx, ty)
         self._schedule_pose_reset(950)
@@ -363,6 +367,8 @@ class SukunaDesktopPet:
         self._say("『龍鱗』…", duration=0.8, color="#FF4D6D")
         self.sound.play("world_slash")
         cx, cy = self._center_screen()
+        opp = self.arena.get_opponent_pos()
+        tx, ty = opp if opp else (None, None)
 
         self._cancel_job("_busy_failsafe_job")
 
@@ -390,7 +396,7 @@ class SukunaDesktopPet:
             self.busy = False
             self.state = "idle"
 
-        self.vfx.play_world_slash(cx, cy, on_phase=on_phase, on_complete=on_done)
+        self.vfx.play_world_slash(cx, cy, target_x=tx, target_y=ty, on_phase=on_phase, on_complete=on_done)
 
     def _release_domain(self, shatter: bool = False) -> None:
         cb = self._domain_release_cb

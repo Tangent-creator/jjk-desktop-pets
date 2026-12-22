@@ -779,11 +779,15 @@ class VFXOverlay:
         self,
         origin_x: int,
         origin_y: int,
+        target_x: int | None = None,
+        target_y: int | None = None,
         on_phase: Callable[[str], None] | None = None,
         on_complete: Callable[[], None] | None = None,
     ) -> None:
         cx = self.sw // 2
         cy = self.sh // 2
+        cut_cx = target_x if target_x is not None else cx
+        cut_cy = target_y if target_y is not None else cy
 
         chants = [
             (0.08, "龍  鱗", "#FF4D6D", "chant_1"),
@@ -849,10 +853,14 @@ class VFXOverlay:
                 fade = max(0.0, 1.0 - st / 2.15)
                 cut_prog = min(1.0, st / 0.14)
 
-                # Diagonal slash from bottom-left to top-right across full monitor
-                x1, y1 = -40 + shake_x, self.sh - 120 + shake_y
-                x2 = x1 + int((self.sw + 80) * cut_prog)
-                y2 = y1 - int((self.sh - 240) * cut_prog)
+                # Diagonal slash passing straight through (cut_cx, cut_cy) — right through Gojo if coexisting!
+                half_span = max(self.sw, self.sh) * 0.75
+                ang_cut = math.radians(-26)
+                dx_c, dy_c = math.cos(ang_cut) * half_span, math.sin(ang_cut) * half_span
+                x1 = int(cut_cx - dx_c) + shake_x
+                y1 = int(cut_cy - dy_c) + shake_y
+                x2 = int(x1 + dx_c * 2 * cut_prog)
+                y2 = int(y1 + dy_c * 2 * cut_prog)
 
                 # Dimensional pitch-black rift widening & snapping shut
                 rift_w = int(92 * min(1.0, st / 0.12) * fade)

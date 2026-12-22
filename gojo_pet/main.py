@@ -328,6 +328,8 @@ class GojoDesktopPet:
         self._say(quote, duration=1.0, color="#33E6FF")
         self.sound.play("blue")
         cx, cy = self._center_screen()
+        if target is None:
+            target = self.arena.get_opponent_pos()
         tx, ty = target if target else self._random_target(180, 160)
         self.vfx.play_blue(cx, cy, tx, ty)
         self._schedule_pose_reset(900)
@@ -339,6 +341,8 @@ class GojoDesktopPet:
         self._say(quote, duration=1.05, color="#FF3355")
         self.sound.play("red")
         cx, cy = self._center_screen()
+        if target is None:
+            target = self.arena.get_opponent_pos()
         tx, ty = target if target else self._random_target(200, 180)
         self.vfx.play_red(cx, cy, tx, ty)
         self._schedule_pose_reset(950)
@@ -352,6 +356,8 @@ class GojoDesktopPet:
         self._say("九綱…", duration=0.8, color="#5CEEFF")
         self.sound.play("purple")
         cx, cy = self._center_screen()
+        opp = self.arena.get_opponent_pos()
+        tx, ty = opp if opp else (None, None)
 
         self._cancel_job("_busy_failsafe_job")
 
@@ -380,7 +386,7 @@ class GojoDesktopPet:
             self.busy = False
             self.state = "idle"
 
-        self.vfx.play_hollow_purple(cx, cy, on_phase=on_phase, on_complete=on_done)
+        self.vfx.play_hollow_purple(cx, cy, target_x=tx, target_y=ty, on_phase=on_phase, on_complete=on_done)
 
     def _enter_defeat_form(self) -> None:
         """Gojo 2.5 defeat form (random top or bottom half + pixel blood droplets) for 5 seconds."""

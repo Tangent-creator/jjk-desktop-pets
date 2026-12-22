@@ -239,12 +239,18 @@ class GojoVFXOverlay:
         self,
         origin_x: int,
         origin_y: int,
+        target_x: int | None = None,
+        target_y: int | None = None,
         on_phase: Callable[[str], None] | None = None,
         on_complete: Callable[[], None] | None = None,
     ) -> None:
         cx = self.sw // 2
         cy = self.sh // 2
-        direction = -1 if origin_x > self.sw * 0.55 else 1
+        if target_x is not None and target_y is not None:
+            beam_ang = math.atan2(target_y - origin_y, target_x - origin_x)
+        else:
+            beam_ang = math.pi if origin_x > self.sw * 0.55 else 0.0
+        b_dx, b_dy = math.cos(beam_ang), math.sin(beam_ang)
 
         chants = [
             (0.08, "九  綱", "#5CEEFF", "chant_1"),
@@ -324,31 +330,34 @@ class GojoVFXOverlay:
                     c.create_oval(origin_x - pr, origin_y - pr, origin_x + pr, origin_y + pr, fill="#CC4DFF", outline="#FFFFFF", width=4)
                     c.create_oval(origin_x - pr // 2, origin_y - pr // 2, origin_x + pr // 2, origin_y + pr // 2, fill="#FFFFFF", outline="")
 
-            # Stage 2: Colossal 200% Hollow Purple Erasure Beam (3.00 - 5.80s)
+            # Stage 2: Colossal 200% Hollow Purple Erasure Beam (aimed straight at Sukuna if coexisting!)
             if t >= 3.00:
                 emit("purple_boom")
                 bt = t - 3.00
                 fade = max(0.0, 1.0 - bt / 2.80)
-                beam_end_x = self.sw + 100 if direction > 0 else -100
-                beam_y = origin_y + shake_y
+                beam_len = max(self.sw, self.sh) * 1.4
+                ex = origin_x + b_dx * beam_len + shake_x
+                ey = origin_y + b_dy * beam_len + shake_y
+                sx0 = origin_x + shake_x
+                sy0 = origin_y + shake_y
 
                 expand = min(1.0, bt / 0.16)
-                half_h = int((self.sh * 0.27) * expand * (0.25 + 0.75 * fade))
-                if half_h > 6:
-                    x1 = min(origin_x, beam_end_x)
-                    x2 = max(origin_x, beam_end_x)
-                    c.create_rectangle(x1, beam_y - half_h, x2, beam_y + half_h, fill="#4A0080", outline="")
-                    c.create_rectangle(x1, beam_y - int(half_h * 0.74), x2, beam_y + int(half_h * 0.74), fill="#9D1BFF", outline="")
-                    c.create_rectangle(x1, beam_y - int(half_h * 0.44), x2, beam_y + int(half_h * 0.44), fill="#E080FF", outline="")
+                beam_w = int((self.sh * 0.44) * expand * (0.25 + 0.75 * fade))
+                if beam_w > 10:
+                    c.create_line(sx0, sy0, ex, ey, fill="#4A0080", width=beam_w, capstyle="round")
+                    c.create_line(sx0, sy0, ex, ey, fill="#9D1BFF", width=int(beam_w * 0.74), capstyle="round")
+                    c.create_line(sx0, sy0, ex, ey, fill="#E080FF", width=int(beam_w * 0.44), capstyle="round")
                     if bt < 1.35:
-                        c.create_rectangle(x1, beam_y - int(half_h * 0.20), x2, beam_y + int(half_h * 0.20), fill="#FFFFFF", outline="")
+                        c.create_line(sx0, sy0, ex, ey, fill="#FFFFFF", width=max(6, int(beam_w * 0.20)), capstyle="round")
 
-                sphere_x = origin_x + direction * min(self.sw * 0.80, bt * 1550)
+                travel_dist = min(beam_len * 0.65, bt * 1550)
+                sphere_x = sx0 + b_dx * travel_dist
+                sphere_y = sy0 + b_dy * travel_dist
                 sr = int(150 * expand * (0.35 + 0.65 * fade))
                 if sr > 10:
-                    c.create_oval(sphere_x - sr - 20, beam_y - sr - 20, sphere_x + sr + 20, beam_y + sr + 20, fill="#6A0DAD", outline="#E599FF", width=8)
-                    c.create_oval(sphere_x - sr, beam_y - sr, sphere_x + sr, beam_y + sr, fill="#D55CFF", outline="#FFFFFF", width=5)
-                    c.create_oval(sphere_x - sr // 2, beam_y - sr // 2, sphere_x + sr // 2, beam_y + sr // 2, fill="#FFFFFF", outline="")
+                    c.create_oval(sphere_x - sr - 20, sphere_y - sr - 20, sphere_x + sr + 20, sphere_y + sr + 20, fill="#6A0DAD", outline="#E599FF", width=8)
+                    c.create_oval(sphere_x - sr, sphere_y - sr, sphere_x + sr, sphere_y + sr, fill="#D55CFF", outline="#FFFFFF", width=5)
+                    c.create_oval(sphere_x - sr // 2, sphere_y - sr // 2, sphere_x + sr // 2, sphere_y + sr // 2, fill="#FFFFFF", outline="")
 
                 for ri in range(4):
                     rt = bt - ri * 0.08
