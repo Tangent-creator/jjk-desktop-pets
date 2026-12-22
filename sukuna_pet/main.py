@@ -230,9 +230,12 @@ class SukunaDesktopPet:
                 pass
             setattr(self, attr, None)
 
+    def _is_defeated(self) -> bool:
+        return time.perf_counter() < self._blob_until
+
     def _on_press(self, event: tk.Event) -> None:
         # If Sukuna is currently in defeated 宿坨 (blob) form, clicking spits out a Sukuna finger!
-        if time.perf_counter() < self._blob_until:
+        if self._is_defeated():
             cx, cy = self._center_screen()
             self.vfx.play_finger_spit(cx, cy)
             self._say(random.choice(["嘔…！吐出手指了！", "別戳宿坨了！還我手指！", "噗嚕…宿儺的手指+1"]), duration=1.5, color="#FF4A6B")
@@ -256,14 +259,14 @@ class SukunaDesktopPet:
 
     def _start_charge_preview(self) -> None:
         self._charge_preview_job = None
-        if not self._dragging and not self._long_press_fired and not self.busy:
+        if not self._dragging and not self._long_press_fired and not self.busy and not self._is_defeated():
             self._charging = True
             self.state = "charge"
             self._say("領域展開…", duration=0.8, color="#FF2E52")
 
     def _on_long_press_fired(self) -> None:
         self._long_press_job = None
-        if self._dragging or self.busy:
+        if self._dragging or self.busy or self._is_defeated():
             return
         self._long_press_fired = True
         self._charging = False
@@ -337,29 +340,35 @@ class SukunaDesktopPet:
         return tx, ty
 
     def trigger_dismantle(self, target: tuple[int, int] | None = None, quote: str = "「解」") -> None:
-        if self.busy:
+        if self.busy or self._is_defeated():
             return
         self.state = "dismantle"
         self._say(quote, duration=0.95, color="#FF3B5C")
         self.sound.play("dismantle")
         cx, cy = self._center_screen()
+        opp = self.arena.get_opponent_pos()
         if target is None:
-            target = self.arena.get_opponent_pos()
+            target = opp
         tx, ty = target if target else self._random_target(160, 140)
         self.vfx.play_dismantle(cx, cy, tx, ty)
+        if opp is not None:
+            self.root.after(200, lambda: self.arena.send_slash_hit("dismantle"))
         self._schedule_pose_reset(650)
 
     def trigger_cleave(self, target: tuple[int, int] | None = None, quote: str = "「捌」") -> None:
-        if self.busy:
+        if self.busy or self._is_defeated():
             return
         self.state = "cleave"
         self._say(quote, duration=1.05, color="#FF1E42")
         self.sound.play("cleave")
         cx, cy = self._center_screen()
+        opp = self.arena.get_opponent_pos()
         if target is None:
-            target = self.arena.get_opponent_pos()
+            target = opp
         tx, ty = target if target else self._random_target(220, 200)
         self.vfx.play_cleave(cx, cy, tx, ty)
+        if opp is not None:
+            self.root.after(240, lambda: self.arena.send_slash_hit("cleave"))
         self._schedule_pose_reset(950)
 
     def trigger_world_slash(self) -> None:
@@ -426,7 +435,7 @@ class SukunaDesktopPet:
             self._busy_failsafe_job = self.root.after(6500, _failsafe)
 
     def trigger_domain(self, hold_mode: bool = False, clash: dict | None = None) -> None:
-        if self.busy:
+        if self.busy or self._is_defeated():
             return
         self.busy = True
         self._walk_target_x = None
@@ -528,11 +537,11 @@ class SukunaDesktopPet:
 
         # Counter-expand Malevolent Shrine if Gojo opened Unlimited Void!
         clash = self.arena.poll_domain_clash()
-        if clash is not None and not self.busy:
+        if clash is not None and not self.busy and not self._is_defeated():
             self.trigger_domain(hold_mode=False, clash=clash)
             return
 
-        if not self.busy and not self._dragging and not self._charging:
+        if not self.busy and not self._is_defeated() and not self._dragging and not self._charging:
             target = self.arena.try_claim_attack_turn(cooldown_sec=9.0)
             if target is not None:
                 if random.random() < 0.55:

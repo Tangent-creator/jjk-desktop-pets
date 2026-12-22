@@ -429,6 +429,47 @@ class GojoVFXOverlay:
 
         self._add_effect({"start": time.perf_counter(), "duration": duration, "draw": draw})
 
+    def play_infinity_barrier(self, get_pos: Callable[[], tuple[int, int]], duration: float = 1.15) -> None:
+        """Passive 「無下限」 glowing blue barrier dome deflecting Sukuna's Dismantle/Cleave."""
+        sparks = [
+            {
+                "ang": random.uniform(0, math.tau),
+                "spd": random.uniform(140, 360),
+                "sz": random.choice([4, 6, 8]),
+                "col": random.choice(["#FFFFFF", "#66F2FF", "#1E90FF"]),
+            }
+            for _ in range(24)
+        ]
+
+        def draw(t: float, eff: dict) -> None:
+            c = self.canvas
+            gx, gy = self._to_local(*get_pos())
+            fade = max(0.0, 1.0 - t / duration)
+            pulse = int(math.sin(t * 28.0) * 5)
+            r_out = 96 + pulse
+            r_in = 78 + pulse // 2
+
+            # Shimmering sapphire-cyan Infinity dome
+            c.create_oval(gx - r_out, gy - r_out, gx + r_out, gy + r_out, outline="#0077FF", width=max(2, int(9 * fade)))
+            c.create_oval(gx - r_in, gy - r_in, gx + r_in, gy + r_in, outline="#5CEEFF", width=max(2, int(5 * fade)), dash=(10, 6))
+            if t < 0.35:
+                c.create_oval(gx - r_out - 8, gy - r_out - 8, gx + r_out + 8, gy + r_out + 8, outline="#FFFFFF", width=3)
+
+            # Deflected sparks bouncing off the barrier edge
+            if t < 0.55:
+                for sp in sparks:
+                    r_sp = r_out + sp["spd"] * t * 0.5
+                    sx = gx + math.cos(sp["ang"]) * r_sp
+                    sy = gy + math.sin(sp["ang"]) * r_sp
+                    sz = max(2, int(sp["sz"] * (1.0 - t / 0.55)))
+                    c.create_rectangle(sx - sz, sy - sz, sx + sz, sy + sz, fill=sp["col"], outline="")
+
+            if t < 0.90:
+                c.create_text(gx + 2, gy - r_out - 18 + 2, text="無 下 限", font=("Microsoft JhengHei UI", 16, "bold"), fill="#061A3A")
+                c.create_text(gx, gy - r_out - 18, text="無 下 限", font=("Microsoft JhengHei UI", 16, "bold"), fill="#5CEEFF")
+
+        self._add_effect({"start": time.perf_counter(), "duration": duration, "draw": draw})
+
     # ------------------------------------------------------------------
     # 4. 長按：純領域展開「無量空處」(Holdable! Clean dissolve or clash result)
     # ------------------------------------------------------------------

@@ -229,7 +229,12 @@ class GojoDesktopPet:
                 pass
             setattr(self, attr, None)
 
+    def _is_defeated(self) -> bool:
+        return time.perf_counter() < self._defeat_until
+
     def _on_press(self, event: tk.Event) -> None:
+        if self._is_defeated():
+            return
         self._press_x = event.x_root
         self._press_y = event.y_root
         self._win_start_x = self.x
@@ -248,14 +253,14 @@ class GojoDesktopPet:
 
     def _start_charge_preview(self) -> None:
         self._charge_preview_job = None
-        if not self._dragging and not self._long_press_fired and not self.busy:
+        if not self._dragging and not self._long_press_fired and not self.busy and not self._is_defeated():
             self._charging = True
             self.state = "charge"
             self._say("領域展開…", duration=0.8, color="#33E6FF")
 
     def _on_long_press_fired(self) -> None:
         self._long_press_job = None
-        if self._dragging or self.busy:
+        if self._dragging or self.busy or self._is_defeated():
             return
         self._long_press_fired = True
         self._charging = False
@@ -324,7 +329,7 @@ class GojoDesktopPet:
         self._pose_reset_job = self.root.after(delay_ms, _reset)
 
     def trigger_blue(self, target: tuple[int, int] | None = None, quote: str = "術式順轉「蒼」") -> None:
-        if self.busy:
+        if self.busy or self._is_defeated():
             return
         self.state = "blue"
         self._say(quote, duration=1.0, color="#33E6FF")
@@ -340,7 +345,7 @@ class GojoDesktopPet:
         self._schedule_pose_reset(900)
 
     def trigger_red(self, target: tuple[int, int] | None = None, quote: str = "術式反轉「赫」") -> None:
-        if self.busy:
+        if self.busy or self._is_defeated():
             return
         self.state = "red"
         self._say(quote, duration=1.05, color="#FF3355")
@@ -356,7 +361,7 @@ class GojoDesktopPet:
         self._schedule_pose_reset(950)
 
     def trigger_hollow_purple(self) -> None:
-        if self.busy:
+        if self.busy or self._is_defeated():
             return
         self.busy = True
         self._walk_target_x = None
@@ -430,7 +435,7 @@ class GojoDesktopPet:
             self._busy_failsafe_job = self.root.after(4500, _failsafe)
 
     def trigger_void(self, hold_mode: bool = False, clash: dict | None = None) -> None:
-        if self.busy:
+        if self.busy or self._is_defeated():
             return
         self.busy = True
         self._walk_target_x = None
@@ -491,18 +496,29 @@ class GojoDesktopPet:
             self._say("會贏喔！《雨愛》放起來！", duration=3.5, color="#33E6FF")
             return
 
-        # Guaranteed defeat if Sukuna hit us with World-Cutting Slash!
+        # Guaranteed defeat if Sukuna hit us with World-Cutting Slash (bypasses Infinity!)
         if self.arena.poll_ultimate_defeat():
             self._enter_defeat_form()
             return
 
+        # Passive Infinity (無下限): 50% block Sukuna's 解/捌, 50% take hit with 2s bleed!
+        slash_skill = self.arena.poll_slash_hit()
+        if slash_skill is not None and not self._is_defeated():
+            if random.random() < 0.50:
+                self.vfx.play_infinity_barrier(self._center_screen, duration=1.15)
+                self._say(random.choice(["無下限！碰不到我喔～", "沒用的，無限就在這裡！"]), duration=1.6, color="#5CEEFF")
+            else:
+                self.vfx.play_bleed_effect(self._center_screen, duration=2.0)
+                lbl = "「解」" if slash_skill == "dismantle" else "「捌」"
+                self._say(f"唔…被{lbl}劃傷了！", duration=1.8, color="#FF2247")
+
         # Counter-expand Unlimited Void if Sukuna opened his Domain!
         clash = self.arena.poll_domain_clash()
-        if clash is not None and not self.busy:
+        if clash is not None and not self.busy and not self._is_defeated():
             self.trigger_void(hold_mode=False, clash=clash)
             return
 
-        if not self.busy and not self._dragging and not self._charging:
+        if not self.busy and not self._is_defeated() and not self._dragging and not self._charging:
             target = self.arena.try_claim_attack_turn(cooldown_sec=9.0)
             if target is not None:
                 if random.random() < 0.55:

@@ -93,6 +93,7 @@ class ArenaLink:
         self._seen_clash_id: str = ""
         self._seen_hit_id: str = ""
         self._seen_force_id: str = ""
+        self._seen_slash_id: str = ""
 
     def heartbeat(self, x: int, y: int) -> dict | None:
         """Update own position and return opponent info if opponent is alive, else None."""
@@ -257,6 +258,33 @@ class ArenaLink:
         self._seen_force_id = fid
         if (now - float(ev.get("ts", 0.0))) < 3.0:
             return ev
+        return None
+
+    def send_slash_hit(self, skill: str) -> None:
+        """Notify Gojo that Sukuna threw Dismantle (解) or Cleave (捌) at him (can be blocked 50% by Infinity)."""
+        now = time.time()
+        data = _read_state()
+        data["slash_hit"] = {
+            "id": f"slh_{skill}_{int(now * 1000)}",
+            "target": self.other,
+            "skill": skill,
+            "ts": now,
+        }
+        _write_state(data)
+
+    def poll_slash_hit(self) -> str | None:
+        """Return skill name ('dismantle'/'cleave') if a slash just arrived at us, else None."""
+        now = time.time()
+        data = _read_state()
+        ev = data.get("slash_hit")
+        if not isinstance(ev, dict) or ev.get("target") != self.name:
+            return None
+        sid = str(ev.get("id", ""))
+        if not sid or sid == self._seen_slash_id:
+            return None
+        self._seen_slash_id = sid
+        if (now - float(ev.get("ts", 0.0))) < 3.0:
+            return str(ev.get("skill", "dismantle"))
         return None
 
     def cleanup(self) -> None:
