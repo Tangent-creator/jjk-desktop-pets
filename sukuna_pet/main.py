@@ -107,6 +107,7 @@ class SukunaDesktopPet:
         self._pose_reset_job: str | None = None
         self._busy_failsafe_job: str | None = None
         self._domain_release_cb = None
+        self._in_domain_clash = False
         self._blob_until = 0.0
         self._vel_x = 0.0
         self._vel_y = 0.0
@@ -295,7 +296,7 @@ class SukunaDesktopPet:
 
         if self._dragging or self._long_press_fired:
             self._dragging = False
-            if self._long_press_fired and self._domain_release_cb is not None:
+            if self._long_press_fired and not self._in_domain_clash and self._domain_release_cb is not None:
                 self._release_domain()
             return
 
@@ -437,6 +438,7 @@ class SukunaDesktopPet:
             open_yuai_dj_youtube()
 
         is_clash = clash is not None
+        self._in_domain_clash = is_clash
         sukuna_wins = bool(is_clash and clash.get("winner") == "sukuna")
         self._say("領域對決・伏魔御廚子！" if is_clash else "領域展開・伏魔御廚子", duration=2.6, color="#FF1E42")
         self.sound.play("domain_open")
@@ -458,6 +460,7 @@ class SukunaDesktopPet:
         def on_done() -> None:
             self._cancel_job("_busy_failsafe_job")
             self._domain_release_cb = None
+            self._in_domain_clash = False
             self.busy = False
             if time.perf_counter() >= self._blob_until:
                 self.state = "idle"

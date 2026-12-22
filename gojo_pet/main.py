@@ -103,6 +103,7 @@ class GojoDesktopPet:
         self._pose_reset_job: str | None = None
         self._busy_failsafe_job: str | None = None
         self._void_release_cb = None
+        self._in_domain_clash = False
         self._defeat_until = 0.0
         self._defeat_sprite = "defeat_top"
 
@@ -287,7 +288,7 @@ class GojoDesktopPet:
 
         if self._dragging or self._long_press_fired:
             self._dragging = False
-            if self._long_press_fired and self._void_release_cb is not None:
+            if self._long_press_fired and not self._in_domain_clash and self._void_release_cb is not None:
                 self._release_void()
             return
 
@@ -441,6 +442,7 @@ class GojoDesktopPet:
             open_yuai_dj_youtube()
 
         is_clash = clash is not None
+        self._in_domain_clash = is_clash
         self._say("領域對決・無量空處！" if is_clash else "領域展開・無量空處", duration=2.6, color="#33E6FF")
         self.sound.play("void_open")
         cx, cy = self._center_screen()
@@ -453,6 +455,7 @@ class GojoDesktopPet:
         def on_done() -> None:
             self._cancel_job("_busy_failsafe_job")
             self._void_release_cb = None
+            self._in_domain_clash = False
             self.busy = False
             if time.perf_counter() >= self._defeat_until:
                 self.state = "idle"
