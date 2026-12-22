@@ -1,0 +1,547 @@
+"""Fullscreen click-through pixel-art VFX overlay for Gojo Satoru: 蒼, 赫, 無量空處 & 虛式・茈."""
+
+from __future__ import annotations
+
+import ctypes
+import math
+import random
+import time
+import tkinter as tk
+from typing import Callable
+
+from PIL import ImageTk
+
+from sprites import CHROMA_KEY_HEX, load_void_image
+
+
+def _make_clickthrough(window: tk.Toplevel) -> None:
+    try:
+        window.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id())
+        if not hwnd:
+            hwnd = window.winfo_id()
+        GWL_EXSTYLE = -20
+        WS_EX_LAYERED = 0x00080000
+        WS_EX_TRANSPARENT = 0x00000020
+        WS_EX_TOOLWINDOW = 0x00000080
+        WS_EX_NOACTIVATE = 0x08000000
+        style = ctypes.windll.user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        ctypes.windll.user32.SetWindowLongW(
+            hwnd,
+            GWL_EXSTYLE,
+            style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        )
+        ctypes.windll.user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
+    except Exception:
+        pass
+
+
+class GojoVFXOverlay:
+    """Manages fullscreen animated pixel-art VFX for Gojo Satoru's Limitless techniques."""
+
+    def __init__(self, root: tk.Tk, on_raise_pet: Callable[[], None]) -> None:
+        self.root = root
+        self.on_raise_pet = on_raise_pet
+        self.sw = root.winfo_screenwidth()
+        self.sh = root.winfo_screenheight()
+
+        self.win = tk.Toplevel(root)
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.attributes("-transparentcolor", CHROMA_KEY_HEX)
+        self.win.configure(bg=CHROMA_KEY_HEX)
+        self.win.geometry(f"{self.sw}x{self.sh}+0+0")
+
+        self.canvas = tk.Canvas(
+            self.win,
+            width=self.sw,
+            height=self.sh,
+            bg=CHROMA_KEY_HEX,
+            highlightthickness=0,
+            bd=0,
+        )
+        self.canvas.pack(fill="both", expand=True)
+        _make_clickthrough(self.win)
+        self.win.withdraw()
+
+        void_size = min(560, int(min(self.sw, self.sh) * 0.62))
+        self._void_photo = ImageTk.PhotoImage(load_void_image(void_size))
+
+        self._active_effects: list[dict] = []
+        self._running = False
+        self._visible = False
+        self._tick_job: str | None = None
+
+    def _add_effect(self, eff: dict) -> None:
+        self._active_effects.append(eff)
+        if not self._visible:
+            self.win.deiconify()
+            self.win.geometry(f"{self.sw}x{self.sh}+0+0")
+            self.win.attributes("-topmost", True)
+            self.win.attributes("-transparentcolor", CHROMA_KEY_HEX)
+            _make_clickthrough(self.win)
+            self._visible = True
+            self.on_raise_pet()
+        if not self._running:
+            self._running = True
+            self._loop()
+
+    def _hide_if_idle(self) -> None:
+        if not self._active_effects and self._visible:
+            self.canvas.delete("all")
+            self.win.withdraw()
+            self._visible = False
+            self._running = False
+
+    def _loop(self) -> None:
+        if not self._running:
+            return
+        now = time.perf_counter()
+        self.canvas.delete("all")
+
+        alive: list[dict] = []
+        for eff in self._active_effects:
+            t = now - eff["start"]
+            if t <= eff["duration"]:
+                try:
+                    eff["draw"](t, eff)
+                except Exception:
+                    pass
+                alive.append(eff)
+            elif eff.get("on_done"):
+                try:
+                    eff["on_done"]()
+                except Exception:
+                    pass
+
+        self._active_effects = alive
+        if alive:
+            self._tick_job = self.root.after(16, self._loop)
+        else:
+            self._tick_job = None
+            self._hide_if_idle()
+
+    # ------------------------------------------------------------------
+    # 1. 單擊：術式順轉「蒼」(Blue) — Cyan gravitational vortex & implosion
+    # ------------------------------------------------------------------
+    def play_blue(self, ox: int, oy: int, tx: int, ty: int) -> None:
+        debris = [
+            {
+                "ang": random.uniform(0, math.tau),
+                "r0": random.uniform(110, 290),
+                "spin": random.uniform(4.5, 8.0) * random.choice([-1, 1]),
+                "sz": random.choice([5, 7, 10, 13]),
+                "col": random.choice(["#E0FFFF", "#33E6FF", "#0088FF", "#0B1E40"]),
+            }
+            for _ in range(42)
+        ]
+
+        def draw(t: float, eff: dict) -> None:
+            c = self.canvas
+            travel = 0.24
+            if t < travel:
+                p = t / travel
+                bx = ox + (tx - ox) * p
+                by = oy + (ty - oy) * p
+                c.create_line(ox, oy, bx, by, fill="#0077FF", width=10)
+                c.create_line(ox, oy, bx, by, fill="#B3F5FF", width=4)
+                c.create_oval(bx - 26, by - 26, bx + 26, by + 26, fill="#00A6FF", outline="#FFFFFF", width=3)
+            else:
+                vt = t - travel
+                dur = 0.68
+                prog = min(1.0, vt / dur)
+                # Floating kanji 「蒼」
+                c.create_text(tx + 4, ty - 115 - vt * 22 + 4, text="蒼", font=("Microsoft JhengHei UI", 44, "bold"), fill="#06142E")
+                c.create_text(tx, ty - 115 - vt * 22, text="蒼", font=("Microsoft JhengHei UI", 44, "bold"), fill="#33E6FF")
+
+                # Gravitational pull rings shrinking inward
+                for ri in range(3):
+                    rr = max(6, int((160 - ri * 38) * (1.0 - prog * 0.72)))
+                    col = ("#0066FF", "#33D6FF", "#E6FFFF")[ri]
+                    c.create_oval(tx - rr, ty - rr, tx + rr, ty + rr, outline=col, width=max(2, int(6 * (1 - prog * 0.5))))
+
+                # Swirling pixel debris pulled INTO the singularity
+                for d in debris:
+                    r = d["r0"] * max(0.05, 1.0 - prog * 1.15)
+                    ang = d["ang"] + d["spin"] * vt
+                    dx = tx + math.cos(ang) * r
+                    dy = ty + math.sin(ang) * r
+                    sz = max(2, int(d["sz"] * (1.0 - prog * 0.6)))
+                    c.create_rectangle(dx - sz, dy - sz, dx + sz, dy + sz, fill=d["col"], outline="")
+
+                # Core blue singularity sphere
+                cr = int(34 * (1.0 - prog * 0.5) + math.sin(vt * 45) * 4)
+                if cr > 4:
+                    c.create_oval(tx - cr - 10, ty - cr - 10, tx + cr + 10, ty + cr + 10, fill="#0077FF", outline="")
+                    c.create_oval(tx - cr, ty - cr, tx + cr, ty + cr, fill="#5CEEFF", outline="#FFFFFF", width=3)
+                    c.create_oval(tx - cr // 2, ty - cr // 2, tx + cr // 2, ty + cr // 2, fill="#FFFFFF", outline="")
+
+        self._add_effect({"start": time.perf_counter(), "duration": 0.94, "draw": draw})
+
+    # ------------------------------------------------------------------
+    # 2. 雙擊：術式反轉「赫」(Red) — Repulsive crimson blast & shockwaves
+    # ------------------------------------------------------------------
+    def play_red(self, ox: int, oy: int, tx: int, ty: int) -> None:
+        shards = [
+            {
+                "ang": random.uniform(0, math.tau),
+                "spd": random.uniform(260, 880),
+                "sz": random.choice([6, 9, 13, 17]),
+                "col": random.choice(["#FFFFFF", "#FF3355", "#CC0022", "#33040C"]),
+            }
+            for _ in range(48)
+        ]
+
+        def draw(t: float, eff: dict) -> None:
+            c = self.canvas
+            travel = 0.22
+            if t < travel:
+                p = t / travel
+                rx = ox + (tx - ox) * p
+                ry = oy + (ty - oy) * p
+                c.create_line(ox, oy, rx, ry, fill="#CC0022", width=16)
+                c.create_line(ox, oy, rx, ry, fill="#FF6680", width=8)
+                c.create_line(ox, oy, rx, ry, fill="#FFFFFF", width=3)
+                c.create_oval(rx - 22, ry - 22, rx + 22, ry + 22, fill="#FF1E42", outline="#FFFFFF", width=4)
+            else:
+                bt = t - travel
+                fade = max(0.0, 1.0 - bt / 0.72)
+                c.create_text(tx + 4, ty - 135 - bt * 24 + 4, text="赫", font=("Microsoft JhengHei UI", 48, "bold"), fill="#1F0207")
+                c.create_text(tx, ty - 135 - bt * 24, text="赫", font=("Microsoft JhengHei UI", 48, "bold"), fill="#FF2247")
+
+                # Violent repulsive shockwave rings blasting OUTWARD
+                for ri in range(3):
+                    rt = bt - ri * 0.06
+                    if 0.0 < rt < 0.65:
+                        rad = 24 + rt * 720
+                        w = max(2, int(14 * (1.0 - rt / 0.65)))
+                        col = ("#FFFFFF", "#FF2E52", "#990822")[ri]
+                        c.create_oval(tx - rad, ty - rad, tx + rad, ty + rad, outline=col, width=w)
+
+                if bt < 0.24:
+                    cr = int(52 * (1.0 - bt / 0.24))
+                    c.create_oval(tx - cr, ty - cr, tx + cr, ty + cr, fill="#FFF0F3", outline="#FF1E42", width=6)
+
+                for sh in shards:
+                    sx = tx + math.cos(sh["ang"]) * sh["spd"] * bt
+                    sy = ty + math.sin(sh["ang"]) * sh["spd"] * bt
+                    sz = max(2, int(sh["sz"] * fade))
+                    if sz > 2:
+                        c.create_rectangle(sx - sz, sy - sz, sx + sz, sy + sz, fill=sh["col"], outline="")
+
+        self._add_effect({"start": time.perf_counter(), "duration": 0.96, "draw": draw})
+
+    # ------------------------------------------------------------------
+    # 3. 獨立大招：蓄力吟唱 虛式「茈」(Chanted 200% Hollow Purple!)
+    #    咒詞：九綱 → 偏光 → 烏與聲明 → 表裡之間 → 虛式「茈」
+    # ------------------------------------------------------------------
+    def play_hollow_purple(
+        self,
+        origin_x: int,
+        origin_y: int,
+        on_phase: Callable[[str], None] | None = None,
+        on_complete: Callable[[], None] | None = None,
+    ) -> None:
+        cx = self.sw // 2
+        cy = self.sh // 2
+        direction = -1 if origin_x > self.sw * 0.55 else 1
+
+        chants = [
+            (0.08, "九  綱", "#5CEEFF", "chant_1"),
+            (0.62, "偏  光", "#FF5577", "chant_2"),
+            (1.16, "烏 與 聲 明", "#D980FF", "chant_3"),
+            (1.72, "表 裡 之 間", "#FFFFFF", "chant_4"),
+        ]
+
+        void_shards = [
+            {
+                "ang": random.uniform(0, math.tau),
+                "spd": random.uniform(220, 1220),
+                "sz": random.choice([6, 9, 13, 18]),
+                "col": random.choice(["#FFFFFF", "#E0A3FF", "#B833FF", "#6A0DAD", "#1B042E"]),
+            }
+            for _ in range(145)
+        ]
+
+        triggered: set[str] = set()
+
+        def emit(name: str) -> None:
+            if name not in triggered:
+                triggered.add(name)
+                if on_phase:
+                    on_phase(name)
+
+        def draw(t: float, eff: dict) -> None:
+            c = self.canvas
+            shake_x = 0
+            shake_y = 0
+            if 3.00 <= t <= 4.45:
+                shake_x = random.randint(-15, 15)
+                shake_y = random.randint(-15, 15)
+
+            bar_h = 66
+            if t < 0.25:
+                bh = int(bar_h * (t / 0.25))
+            elif t > 5.35:
+                bh = int(bar_h * max(0.0, (5.80 - t) / 0.45))
+            else:
+                bh = bar_h
+
+            # Stage 0 & 1: Chanting & 蒼 + 赫 Fusion (0.00 - 3.00s)
+            if t <= 3.00:
+                emit("purple_charge")
+
+                # Display canonical chants accumulating dramatically
+                for idx, (ct0, text, col, phase_id) in enumerate(chants):
+                    if t >= ct0:
+                        emit(phase_id)
+                        if t < 2.45:
+                            cy_ch = int(self.sh * 0.16) + idx * 54
+                            cx_ch = cx + ((-180 if idx % 2 == 0 else 180) if t < 2.2 else 0)
+                            c.create_rectangle(cx_ch - 155, cy_ch - 22, cx_ch + 155, cy_ch + 22, fill="#120422", outline=col, width=3)
+                            c.create_text(cx_ch, cy_ch, text=f"『 {text} 』", font=("Microsoft JhengHei UI", 22, "bold"), fill=col)
+
+                if t >= 2.25:
+                    bx, by = cx, int(self.sh * 0.17)
+                    c.create_rectangle(bx - 290, by - 54, bx + 290, by + 54, fill="#140424", outline="#C84DFF", width=4)
+                    c.create_text(bx, by - 20, text="九綱・偏光・烏與聲明・表裡之間", font=("Microsoft JhengHei UI", 13, "bold"), fill="#E6B8FF")
+                    c.create_text(bx, by + 16, text="虛  式  ・  茈", font=("Microsoft JhengHei UI", 36, "bold"), fill="#D966FF")
+
+                prog = t / 3.00
+                sep = int(240 * max(0.0, (1.0 - prog) ** 1.25))
+                ang = prog * math.pi * 4.2
+                bx_o = origin_x + math.cos(ang) * sep
+                by_o = origin_y + math.sin(ang) * sep
+                rx_o = origin_x - math.cos(ang) * sep
+                ry_o = origin_y - math.sin(ang) * sep
+                r_orb = int(30 + prog * 18)
+                if prog < 0.78:
+                    c.create_oval(bx_o - r_orb, by_o - r_orb, bx_o + r_orb, by_o + r_orb, fill="#33E6FF", outline="#FFFFFF", width=4)
+                    c.create_oval(rx_o - r_orb, ry_o - r_orb, rx_o + r_orb, ry_o + r_orb, fill="#FF2247", outline="#FFFFFF", width=4)
+                else:
+                    pr = int(46 + (prog - 0.78) * 320)
+                    c.create_oval(origin_x - pr - 18, origin_y - pr - 18, origin_x + pr + 18, origin_y + pr + 18, fill="#7B1FA2", outline="#E0A3FF", width=6)
+                    c.create_oval(origin_x - pr, origin_y - pr, origin_x + pr, origin_y + pr, fill="#CC4DFF", outline="#FFFFFF", width=4)
+                    c.create_oval(origin_x - pr // 2, origin_y - pr // 2, origin_x + pr // 2, origin_y + pr // 2, fill="#FFFFFF", outline="")
+
+            # Stage 2: Colossal 200% Hollow Purple Erasure Beam (3.00 - 5.80s)
+            if t >= 3.00:
+                emit("purple_boom")
+                bt = t - 3.00
+                fade = max(0.0, 1.0 - bt / 2.80)
+                beam_end_x = self.sw + 100 if direction > 0 else -100
+                beam_y = origin_y + shake_y
+
+                expand = min(1.0, bt / 0.16)
+                half_h = int((self.sh * 0.27) * expand * (0.25 + 0.75 * fade))
+                if half_h > 6:
+                    x1 = min(origin_x, beam_end_x)
+                    x2 = max(origin_x, beam_end_x)
+                    c.create_rectangle(x1, beam_y - half_h, x2, beam_y + half_h, fill="#4A0080", outline="")
+                    c.create_rectangle(x1, beam_y - int(half_h * 0.74), x2, beam_y + int(half_h * 0.74), fill="#9D1BFF", outline="")
+                    c.create_rectangle(x1, beam_y - int(half_h * 0.44), x2, beam_y + int(half_h * 0.44), fill="#E080FF", outline="")
+                    if bt < 1.35:
+                        c.create_rectangle(x1, beam_y - int(half_h * 0.20), x2, beam_y + int(half_h * 0.20), fill="#FFFFFF", outline="")
+
+                sphere_x = origin_x + direction * min(self.sw * 0.80, bt * 1550)
+                sr = int(150 * expand * (0.35 + 0.65 * fade))
+                if sr > 10:
+                    c.create_oval(sphere_x - sr - 20, beam_y - sr - 20, sphere_x + sr + 20, beam_y + sr + 20, fill="#6A0DAD", outline="#E599FF", width=8)
+                    c.create_oval(sphere_x - sr, beam_y - sr, sphere_x + sr, beam_y + sr, fill="#D55CFF", outline="#FFFFFF", width=5)
+                    c.create_oval(sphere_x - sr // 2, beam_y - sr // 2, sphere_x + sr // 2, beam_y + sr // 2, fill="#FFFFFF", outline="")
+
+                for ri in range(4):
+                    rt = bt - ri * 0.08
+                    if 0.0 < rt < 1.45:
+                        rad = rt * max(self.sw, self.sh) * 0.95
+                        col = ("#FFFFFF", "#E080FF", "#9D1BFF", "#4A0080")[ri]
+                        c.create_oval(cx - rad, cy - rad, cx + rad, cy + rad, outline=col, width=max(2, int(16 * (1 - rt / 1.45))))
+
+                for sh in void_shards:
+                    sx = cx + math.cos(sh["ang"]) * sh["spd"] * bt
+                    sy = cy + math.sin(sh["ang"]) * sh["spd"] * bt
+                    sz = max(2, int(sh["sz"] * fade))
+                    if sz > 2:
+                        c.create_rectangle(sx - sz, sy - sz, sx + sz, sy + sz, fill=sh["col"], outline="")
+
+                if bt < 2.15:
+                    ty_text = int(self.sh * 0.22) + shake_y
+                    c.create_text(cx + 5, ty_text + 5, text="虛 式 ・ 茈", font=("Microsoft JhengHei UI", 60, "bold"), fill="#1A0033")
+                    c.create_text(cx, ty_text, text="虛 式 ・ 茈", font=("Microsoft JhengHei UI", 60, "bold"), fill="#F0CCFF")
+
+            if bh > 0:
+                c.create_rectangle(0, 0, self.sw, bh, fill="#0D0318", outline="")
+                c.create_line(0, bh, self.sw, bh, fill="#C84DFF", width=3)
+                c.create_rectangle(0, self.sh - bh, self.sw, self.sh, fill="#0D0318", outline="")
+                c.create_line(0, self.sh - bh, self.sw, self.sh - bh, fill="#C84DFF", width=3)
+
+        self._add_effect({"start": time.perf_counter(), "duration": 5.80, "draw": draw, "on_done": on_complete})
+
+    def play_bleed_effect(self, get_pos: Callable[[], tuple[int, int]], duration: float = 5.0) -> None:
+        """Comical 32-bit pixel-art blood droplets spraying & dripping for 5s during Gojo 2.5 defeat."""
+        drops: list[dict] = []
+        last_spawn = [0.0]
+
+        def draw(t: float, eff: dict) -> None:
+            c = self.canvas
+            gx, gy = get_pos()
+            if t - last_spawn[0] >= 0.08 and t < duration - 0.3:
+                last_spawn[0] = t
+                for _ in range(3):
+                    drops.append(
+                        {
+                            "t0": t,
+                            "x": gx + random.uniform(-24, 24),
+                            "y": gy + random.uniform(-10, 18),
+                            "vx": random.uniform(-95, 95),
+                            "vy": random.uniform(-140, -30),
+                            "sz": random.choice([4, 6, 8]),
+                            "col": random.choice(["#FF1A3C", "#C80824", "#8A0418"]),
+                        }
+                    )
+            drops[:] = [d for d in drops if t - d["t0"] <= 0.75]
+            for d in drops:
+                dt = t - d["t0"]
+                dx = d["x"] + d["vx"] * dt
+                dy = d["y"] + d["vy"] * dt + 420 * dt * dt
+                sz = d["sz"]
+                c.create_rectangle(dx - sz // 2, dy - sz // 2, dx + sz // 2, dy + sz // 2, fill=d["col"], outline="")
+
+        self._add_effect({"start": time.perf_counter(), "duration": duration, "draw": draw})
+
+    # ------------------------------------------------------------------
+    # 4. 長按：純領域展開「無量空處」(Holdable! Clean dissolve or clash result)
+    # ------------------------------------------------------------------
+    def play_void(
+        self,
+        origin_x: int,
+        origin_y: int,
+        on_phase: Callable[[str], None],
+        on_complete: Callable[[], None],
+        is_clash: bool = False,
+    ) -> Callable[[str], None]:
+        """Pure holdable Unlimited Void. Returns release(outcome='normal'|'win'|'lose')."""
+        cx = self.sw // 2
+        cy = self.sh // 2
+
+        stars = [
+            {
+                "ang": random.uniform(0, math.tau),
+                "spd": random.uniform(220, 760),
+                "len": random.uniform(25, 110),
+                "col": random.choice(["#FFFFFF", "#70F0FF", "#8C7BFF", "#3399FF"]),
+                "offset": random.uniform(0, 1.0),
+            }
+            for _ in range(95)
+        ]
+
+        triggered: set[str] = set()
+        state: dict[str, object] = {"end_start": None, "outcome": "normal"}
+
+        def emit(name: str) -> None:
+            if name not in triggered:
+                triggered.add(name)
+                on_phase(name)
+
+        eff_start = time.perf_counter()
+
+        def draw(t: float, eff: dict) -> None:
+            c = self.canvas
+            es = state["end_start"]
+            ending = isinstance(es, float) and t >= es
+            et = (t - es) if ending else 0.0  # 0.0 -> 1.6s
+            outcome = str(state["outcome"])
+
+            shake_x = random.randint(-7, 7) if (0.05 <= t <= 0.45 or (ending and outcome == "lose" and et < 0.7)) else 0
+            shake_y = random.randint(-7, 7) if (0.05 <= t <= 0.45 or (ending and outcome == "lose" and et < 0.7)) else 0
+
+            bar_h = 68
+            if t < 0.30:
+                bh = int(bar_h * (t / 0.30))
+            elif ending and et > 1.10:
+                bh = int(bar_h * max(0.0, (1.60 - et) / 0.50))
+            else:
+                bh = bar_h
+
+            emit("void")
+            if t >= 2.1 and not ending:
+                emit("void_loop")
+
+            if not ending or et < 1.25:
+                border_col = "#33E6FF" if int(t * 12) % 2 == 0 else "#1E4BFF"
+                if ending and outcome == "lose":
+                    border_col = "#FF1E42"
+                c.create_rectangle(0, 0, self.sw, self.sh, outline=border_col, width=28)
+
+                if t < 1.3:
+                    for ri in range(3):
+                        rt = t - ri * 0.14
+                        if 0 < rt < 1.1:
+                            rad = rt * max(self.sw, self.sh) * 1.15
+                            col = ("#FFFFFF", "#33E6FF", "#4B2BFF")[ri]
+                            c.create_oval(origin_x - rad, origin_y - rad, origin_x + rad, origin_y + rad, outline=col, width=max(3, int(20 * (1 - rt / 1.1))))
+
+                for st in stars:
+                    cyc = (t * 0.65 + st["offset"]) % 1.0
+                    r1 = 90 + cyc * max(self.sw, self.sh) * 0.72
+                    r2 = r1 + st["len"] * (0.4 + cyc)
+                    dx, dy = math.cos(st["ang"]), math.sin(st["ang"])
+                    c.create_line(cx + dx * r1, cy + dy * r1, cx + dx * r2, cy + dy * r2, fill=st["col"], width=3 if cyc > 0.5 else 2)
+
+                for ri in range(3):
+                    rr = 220 + ri * 75 + int(math.sin(t * 5.0 + ri * 2.0) * 16)
+                    c.create_oval(cx - rr, cy - rr, cx + rr, cy + rr, outline="#4D94FF" if ri % 2 == 0 else "#A3F7FF", width=3, dash=(14, 10))
+
+                if t >= 0.45 and not (ending and outcome == "lose" and et > 0.5):
+                    c.create_image(cx + shake_x, cy + shake_y, image=self._void_photo, anchor="center")
+
+            if 0.15 <= t <= 2.15 and not ending:
+                bx, by = cx + shake_x, int(self.sh * 0.17) + shake_y
+                c.create_rectangle(bx - 370, by - 58, bx + 370, by + 58, fill="#060B1A", outline="#33E6FF", width=4)
+                top_lbl = "領  域  對  決" if is_clash else "領  域  展  開"
+                c.create_text(bx, by - 22, text=top_lbl, font=("Microsoft JhengHei UI", 18, "bold"), fill="#B3F5FF")
+                c.create_text(bx + 3, by + 18, text="無  量  空  處", font=("Microsoft JhengHei UI", 38, "bold"), fill="#0A2852")
+                c.create_text(bx, by + 15, text="無  量  空  處", font=("Microsoft JhengHei UI", 38, "bold"), fill="#5CEEFF")
+
+            if ending:
+                if outcome == "win":
+                    by = int(self.sh * 0.22)
+                    c.create_rectangle(cx - 320, by - 52, cx + 320, by + 52, fill="#061229", outline="#33E6FF", width=4)
+                    c.create_text(cx, by - 16, text="領 域 戰 勝 利 ！", font=("Microsoft JhengHei UI", 16, "bold"), fill="#B3F5FF")
+                    c.create_text(cx, by + 18, text="弱 い も ！ ( Y O A I M O )", font=("Microsoft JhengHei UI", 28, "bold"), fill="#5CEEFF")
+                elif outcome == "lose" and et < 1.0:
+                    # Shattered barrier cracks!
+                    for ci in range(8):
+                        ang = ci * (math.tau / 8)
+                        c.create_line(cx, cy, cx + math.cos(ang) * 700, cy + math.sin(ang) * 500, fill="#FF1E42", width=6)
+
+            if bh > 0:
+                c.create_rectangle(0, 0, self.sw, bh, fill="#050814", outline="")
+                c.create_line(0, bh, self.sw, bh, fill="#33E6FF", width=3)
+                c.create_rectangle(0, self.sh - bh, self.sw, self.sh, fill="#050814", outline="")
+                c.create_line(0, self.sh - bh, self.sw, self.sh - bh, fill="#33E6FF", width=3)
+                if state["end_start"] is None and t > 2.2 and not is_clash:
+                    c.create_text(
+                        cx, self.sh - bh // 2,
+                        text="持續按住維持無量空處・放開左鍵解除領域（中鍵／Shift+左鍵：虛式・茈）",
+                        font=("Microsoft JhengHei UI", 11, "bold"),
+                        fill="#80F0FF",
+                    )
+
+        eff_dict = {
+            "start": eff_start,
+            "duration": float("inf"),
+            "draw": draw,
+            "on_done": on_complete,
+        }
+        self._add_effect(eff_dict)
+
+        def release(outcome: str = "normal") -> None:
+            if state["end_start"] is None:
+                now_t = time.perf_counter() - eff_dict["start"]
+                es = max(now_t, 1.8)
+                state["end_start"] = es
+                state["outcome"] = outcome
+                eff_dict["duration"] = es + (2.6 if outcome == "win" else 1.55)
+
+        return release

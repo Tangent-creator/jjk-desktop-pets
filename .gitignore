@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+*.pyo
+*.tmp
+*.mp3
+fuga_boom.wav
+.DS_Store
+Thumbs.db
