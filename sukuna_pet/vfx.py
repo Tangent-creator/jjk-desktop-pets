@@ -231,6 +231,7 @@ class VFXOverlay:
         return max(320, min(self.sw - 320, lx)), self.sh // 2
 
     def play_dismantle(self, origin_x: int, origin_y: int, target_x: int | None = None, target_y: int | None = None) -> None:
+        """Anime-grade 解 (Dismantle): layered curved crescent blades + crimson ink trail + razor X-flash impact."""
         origin_x, origin_y = self._to_local(origin_x, origin_y)
         if target_x is None or target_y is None:
             direction = -1 if origin_x > self.sw * 0.55 else 1
@@ -243,42 +244,55 @@ class VFXOverlay:
         dy_t = target_y - origin_y
         dist_to_target = max(80.0, math.hypot(dx_t, dy_t))
         base_angle = math.atan2(dy_t, dx_t)
-        impact_t = min(0.22, dist_to_target / 2400.0)
+        impact_t = min(0.20, dist_to_target / 2600.0)
 
         slashes = [
             {
-                "delay": i * 0.035,
-                "angle": base_angle + random.uniform(-0.14, 0.14),
-                "speed": max(1900.0, dist_to_target / max(0.08, impact_t)),
-                "length": random.uniform(220, 360),
-                "offset_perp": random.uniform(-38, 38),
+                "delay": i * 0.032,
+                "angle": base_angle + random.uniform(-0.12, 0.12),
+                "speed": max(2100.0, dist_to_target / max(0.08, impact_t)),
+                "length": random.uniform(210, 340),
+                "curve": random.uniform(44, 72),
+                "offset_perp": random.uniform(-34, 34),
             }
             for i in range(5)
         ]
 
-        sparks = [
+        streaks = [
             {
-                "x": target_x + random.uniform(-30, 30),
-                "y": target_y + random.uniform(-30, 30),
-                "vx": random.uniform(-520, 520),
-                "vy": random.uniform(-520, 520),
-                "size": random.choice([4, 6, 8, 10]),
-                "color": random.choice(["#FFFFFF", "#FF2247", "#FF8FA3", "#1A050A"]),
+                "ang": random.uniform(0, math.tau),
+                "spd": random.uniform(320, 920),
+                "len": random.uniform(18, 48),
+                "w": random.choice([2, 3, 4]),
+                "col": random.choice(["#FFFFFF", "#FF1E42", "#FF6B85", "#1A0308"]),
             }
-            for _ in range(30)
+            for _ in range(32)
         ]
+
+        def _crescent_pts(cx: float, cy: float, dx: float, dy: float, half_len: float, bow: float, thick: float) -> list[float]:
+            px, py = -dy, dx
+            # Outer leading arc (5 points) + inner trailing arc (3 points) -> sleek sickle crescent!
+            pts: list[float] = []
+            for s in (-1.0, -0.5, 0.0, 0.5, 1.0):
+                arch = (1.0 - s * s) * bow
+                pts.extend([cx + px * (s * half_len) + dx * arch, cy + py * (s * half_len) + dy * arch])
+            for s in (0.5, 0.0, -0.5):
+                arch = (1.0 - s * s) * (bow - thick)
+                pts.extend([cx + px * (s * half_len * 0.92) + dx * arch, cy + py * (s * half_len * 0.92) + dy * arch])
+            return pts
 
         def draw(t: float, eff: dict) -> None:
             c = self.canvas
-            if t < 0.65:
-                rise = t * 44
-                kx, ky = target_x, target_y - 70 - rise
-                c.create_text(kx + 4, ky + 4, text="解", font=("Microsoft JhengHei UI", 42, "bold"), fill="#140206")
-                c.create_text(kx, ky, text="解", font=("Microsoft JhengHei UI", 42, "bold"), fill="#FF2247")
+            if t < 0.68:
+                ease_r = 1.0 - (1.0 - min(1.0, t / 0.18)) ** 3
+                kx, ky = target_x, target_y - 78 - ease_r * 34
+                c.create_text(kx + 4, ky + 4, text="解", font=("Microsoft JhengHei UI", 46, "bold"), fill="#120206")
+                c.create_text(kx + 2, ky + 2, text="解", font=("Microsoft JhengHei UI", 46, "bold"), fill="#7A071C")
+                c.create_text(kx, ky, text="解", font=("Microsoft JhengHei UI", 46, "bold"), fill="#FF2247")
 
             for sl in slashes:
                 st = t - sl["delay"]
-                if st < 0 or st > 0.45:
+                if st < 0 or st > 0.44:
                     continue
                 dist = st * sl["speed"]
                 dx, dy = math.cos(sl["angle"]), math.sin(sl["angle"])
@@ -287,51 +301,78 @@ class VFXOverlay:
                 cx = origin_x + dx * dist + px * sl["offset_perp"]
                 cy = origin_y + dy * dist + py * sl["offset_perp"]
                 half = sl["length"] * 0.5
-                fade = max(0.0, 1.0 - st / 0.45)
+                fade = max(0.0, 1.0 - st / 0.44)
+                bow = sl["curve"] * (0.7 + 0.3 * fade)
 
-                p1 = (cx - px * half, cy - py * half)
-                p2 = (cx + dx * (38 * fade), cy + dy * (38 * fade))
-                p3 = (cx + px * half, cy + py * half)
-                p4 = (cx - dx * (20 * fade), cy - dy * (20 * fade))
+                # Ghost afterimage crescent behind main blade
+                if dist > 60:
+                    gx, gy = cx - dx * 48, cy - dy * 48
+                    c.create_polygon(
+                        *_crescent_pts(gx, gy, dx, dy, half * 0.88, bow * 0.85, 22 * fade),
+                        fill="#4A0412", outline="",
+                    )
 
+                # 3-layer razor crescent: black ink outline -> crimson aura -> white-hot blade core
                 c.create_polygon(
-                    p1[0] - dx * 16, p1[1] - dy * 16,
-                    p2[0] + dx * 16, p2[1] + dy * 16,
-                    p3[0] - dx * 16, p3[1] - dy * 16,
-                    p4[0] - dx * 26, p4[1] - dy * 26,
-                    fill="#1E0309" if fade < 0.35 else "#D90F35",
-                    outline="",
+                    *_crescent_pts(cx, cy, dx, dy, half * 1.06, bow + 8, max(8.0, 34 * fade)),
+                    fill="#160207", outline="",
                 )
                 c.create_polygon(
-                    p1[0], p1[1], p2[0], p2[1], p3[0], p3[1], p4[0], p4[1],
-                    fill="#FFF5F7" if fade > 0.30 else "#FF6B85",
-                    outline="",
+                    *_crescent_pts(cx, cy, dx, dy, half, bow, max(5.0, 24 * fade)),
+                    fill="#E61238" if fade > 0.28 else "#8F0B24", outline="",
                 )
-                tail_x = origin_x + dx * max(0, dist - 280) + px * sl["offset_perp"]
-                tail_y = origin_y + dy * max(0, dist - 280) + py * sl["offset_perp"]
-                c.create_line(tail_x, tail_y, cx, cy, fill="#FF2E52", width=max(2, int(5 * fade)))
+                if fade > 0.22:
+                    c.create_polygon(
+                        *_crescent_pts(cx + dx * 3, cy + dy * 3, dx, dy, half * 0.90, bow - 2, max(2.0, 10 * fade)),
+                        fill="#FFF5F7", outline="",
+                    )
 
-            # Impact X-slash & pixel spark burst right at target_x, target_y!
-            if impact_t <= t <= impact_t + 0.46:
+                # Thin wind-shear streak
+                tail_x = origin_x + dx * max(0, dist - 260) + px * sl["offset_perp"]
+                tail_y = origin_y + dy * max(0, dist - 260) + py * sl["offset_perp"]
+                c.create_line(tail_x, tail_y, cx, cy, fill="#FF2E52", width=max(1, int(3 * fade)))
+
+            # Impact razor X-gash + expanding shock ring + flying ink/spark streaks!
+            if impact_t <= t <= impact_t + 0.50:
                 it = t - impact_t
-                ifade = max(0.0, 1.0 - it / 0.46)
-                if it < 0.28:
-                    r = 140 * min(1.0, it / 0.06)
-                    for ang in (base_angle + 0.65, base_angle - 0.65):
-                        adx, ady = math.cos(ang) * r, math.sin(ang) * r
-                        c.create_line(target_x - adx, target_y - ady, target_x + adx, target_y + ady, fill="#140206", width=14)
-                        c.create_line(target_x - adx, target_y - ady, target_x + adx, target_y + ady, fill="#FF1E42", width=8)
-                        c.create_line(target_x - adx, target_y - ady, target_x + adx, target_y + ady, fill="#FFFFFF", width=3)
-                for sp in sparks:
-                    sx = sp["x"] + sp["vx"] * it
-                    sy = sp["y"] + sp["vy"] * it
-                    sz = max(2, int(sp["size"] * ifade))
-                    c.create_rectangle(sx - sz, sy - sz, sx + sz, sy + sz, fill=sp["color"], outline="")
+                ifade = max(0.0, 1.0 - it / 0.50)
+                if it < 0.16:
+                    sr = 22 + it * 960
+                    c.create_oval(
+                        target_x - sr, target_y - sr, target_x + sr, target_y + sr,
+                        outline="#FF2E52" if it > 0.05 else "#FFFFFF",
+                        width=max(2, int(8 * (1.0 - it / 0.16))),
+                    )
+                if it < 0.30:
+                    r = 165 * min(1.0, it / 0.05)
+                    w_fade = max(0.15, 1.0 - it / 0.30)
+                    for ang in (base_angle + 0.62, base_angle - 0.62, base_angle + 0.05):
+                        adx, ady = math.cos(ang), math.sin(ang)
+                        apx, apy = -ady, adx
+                        lw = (14 if ang != base_angle + 0.05 else 9) * w_fade
+                        # Tapered diamond slash (pointed tips, thick center!)
+                        for col, mul in (("#120206", 1.7), ("#FF1E42", 1.0), ("#FFFFFF", 0.42)):
+                            c.create_polygon(
+                                target_x - adx * r, target_y - ady * r,
+                                target_x + apx * lw * mul, target_y + apy * lw * mul,
+                                target_x + adx * r, target_y + ady * r,
+                                target_x - apx * lw * mul, target_y - apy * lw * mul,
+                                fill=col, outline="",
+                            )
+                for st_s in streaks:
+                    d0 = st_s["spd"] * it
+                    d1 = max(0.0, d0 - st_s["len"] * ifade)
+                    ux, uy = math.cos(st_s["ang"]), math.sin(st_s["ang"])
+                    c.create_line(
+                        target_x + ux * d1, target_y + uy * d1,
+                        target_x + ux * d0, target_y + uy * d0,
+                        fill=st_s["col"], width=max(1, int(st_s["w"] * ifade)),
+                    )
 
-        self._add_effect({"start": time.perf_counter(), "duration": 0.72, "draw": draw})
+        self._add_effect({"start": time.perf_counter(), "duration": 0.75, "draw": draw})
 
     # ------------------------------------------------------------------
-    # 2. 雙擊：捌 (Cleave) — Intersecting pixel spiderweb grid right on (target_x, target_y)
+    # 2. 雙擊：捌 (Cleave) — Anime Shibuya Spiderweb Lattice + Razor Shatter Burst
     # ------------------------------------------------------------------
     def play_cleave(self, origin_x: int, origin_y: int, target_x: int | None = None, target_y: int | None = None) -> None:
         origin_x, origin_y = self._to_local(origin_x, origin_y)
@@ -340,88 +381,126 @@ class VFXOverlay:
             ty = int(origin_y + (self.sh * 0.5 - origin_y) * 0.35)
         else:
             tx, ty = self._to_local(target_x, target_y)
-        tx = max(120, min(self.sw - 120, tx))
-        ty = max(120, min(self.sh - 120, ty))
+        tx = max(140, min(self.sw - 140, tx))
+        ty = max(140, min(self.sh - 140, ty))
 
-        lines = []
-        radius = 270
-        base_rot = random.uniform(-0.35, 0.35)
-        for grid_set in (0, 1):
-            ang = base_rot + grid_set * (math.pi / 2 + random.uniform(-0.18, 0.18))
-            dx, dy = math.cos(ang), math.sin(ang)
-            px, py = -dy, dx
-            for k in range(-3, 4):
-                off = k * 58 + random.uniform(-10, 10)
-                half_len = radius * random.uniform(0.85, 1.15)
-                lines.append(
-                    {
-                        "x1": tx + px * off - dx * half_len,
-                        "y1": ty + py * off - dy * half_len,
-                        "x2": tx + px * off + dx * half_len,
-                        "y2": ty + py * off + dy * half_len,
-                        "delay": random.uniform(0.0, 0.15),
-                    }
-                )
-        for ang in (base_rot + 0.78, base_rot - 0.78):
-            dx, dy = math.cos(ang), math.sin(ang)
-            lines.append(
-                {
-                    "x1": tx - dx * 340, "y1": ty - dy * 340,
-                    "x2": tx + dx * 340, "y2": ty + dy * 340,
-                    "delay": 0.18,
-                    "heavy": True,
-                }
-            )
+        # Spiderweb (蜘蛛の糸) radial spokes + concentric jagged web rings!
+        n_spokes = 10
+        spoke_angles = sorted(i * (math.tau / n_spokes) + random.uniform(-0.12, 0.12) for i in range(n_spokes))
+        ring_radii = [58, 128, 208, 285]
+        web_rings: list[list[tuple[float, float]]] = []
+        for rad in ring_radii:
+            pts_r = []
+            for ang in spoke_angles:
+                rr = rad * random.uniform(0.86, 1.14)
+                pts_r.append((tx + math.cos(ang) * rr, ty + math.sin(ang) * rr))
+            web_rings.append(pts_r)
 
-        shards = [
-            {
-                "x": tx + random.uniform(-160, 160),
-                "y": ty + random.uniform(-160, 160),
-                "vx": random.uniform(-420, 420),
-                "vy": random.uniform(-420, 420),
-                "size": random.choice([6, 8, 12, 16]),
-                "color": random.choice(["#FF1E42", "#1A050A", "#FFFFFF", "#B80F2E"]),
-            }
-            for _ in range(42)
-        ]
+        # High-speed tapered execution slashes across the web!
+        slashes = []
+        base_rot = random.uniform(-0.4, 0.4)
+        for i in range(8):
+            ang = base_rot + i * (math.pi / 4.0) + random.uniform(-0.12, 0.12)
+            off = random.uniform(-90, 90)
+            px, py = -math.sin(ang), math.cos(ang)
+            slashes.append({
+                "cx": tx + px * off,
+                "cy": ty + py * off,
+                "ang": ang,
+                "half": random.uniform(220, 340),
+                "delay": 0.14 + i * 0.028,
+                "heavy": i >= 6,
+            })
+
+        # Sharp triangular/polygonal shatter shards!
+        shards = []
+        for _ in range(44):
+            ang = random.uniform(0, math.tau)
+            r0 = random.uniform(15, 170)
+            sz = random.uniform(10, 26)
+            shards.append({
+                "x": tx + math.cos(ang) * r0,
+                "y": ty + math.sin(ang) * r0,
+                "vx": math.cos(ang) * random.uniform(220, 620) + random.uniform(-90, 90),
+                "vy": math.sin(ang) * random.uniform(220, 620) - random.uniform(40, 180),
+                "sz": sz,
+                "rot": random.uniform(0, math.tau),
+                "spin": random.uniform(-10, 10),
+                "col": random.choice(["#FF1E42", "#160207", "#FFF0F3", "#B80D2B", "#6B0619"]),
+            })
 
         def draw(t: float, eff: dict) -> None:
             c = self.canvas
-            if t < 0.90:
-                kx, ky = tx, ty - 265 - t * 24
-                c.create_text(kx + 4, ky + 4, text="捌", font=("Microsoft JhengHei UI", 48, "bold"), fill="#140308")
-                c.create_text(kx, ky, text="捌", font=("Microsoft JhengHei UI", 48, "bold"), fill="#FF1E42")
+            if t < 0.92:
+                kx, ky = tx, ty - 275 - t * 22
+                c.create_text(kx + 4, ky + 4, text="捌", font=("Microsoft JhengHei UI", 50, "bold"), fill="#120206")
+                c.create_text(kx + 2, ky + 2, text="捌", font=("Microsoft JhengHei UI", 50, "bold"), fill="#7A071C")
+                c.create_text(kx, ky, text="捌", font=("Microsoft JhengHei UI", 50, "bold"), fill="#FF1E42")
 
-            for ln in lines:
-                lt = t - ln["delay"]
-                if lt < 0 or lt > 0.75:
+            # Phase 1: Spiderweb fracture lattice snapping outward (0.00 - 0.65s)
+            if t < 0.68:
+                web_prog = min(1.0, t / 0.16)
+                web_fade = max(0.0, 1.0 - max(0.0, t - 0.34) / 0.34)
+                w_web = max(1, int(4 * web_fade))
+                for idx_s, ang in enumerate(spoke_angles):
+                    r_end = 295 * web_prog
+                    ex, ey = tx + math.cos(ang) * r_end, ty + math.sin(ang) * r_end
+                    c.create_line(tx, ty, ex, ey, fill="#140206", width=w_web + 4)
+                    c.create_line(tx, ty, ex, ey, fill="#E61238" if t > 0.18 else "#FF4D6D", width=w_web)
+                for r_i, pts_r in enumerate(web_rings):
+                    if web_prog >= (r_i + 1) * 0.22:
+                        flat = []
+                        for px, py in pts_r:
+                            flat.extend([px, py])
+                        flat.extend([pts_r[0][0], pts_r[0][1]])
+                        c.create_line(*flat, fill="#140206", width=w_web + 3)
+                        c.create_line(*flat, fill="#FF2247" if t < 0.30 else "#990B24", width=max(1, w_web - 1))
+
+            # Phase 2: Tapered needle-sharp razor slashes slicing through the lattice!
+            for sl in slashes:
+                lt = t - sl["delay"]
+                if lt < 0 or lt > 0.42:
                     continue
-                prog = min(1.0, lt / 0.07)
-                x2 = ln["x1"] + (ln["x2"] - ln["x1"]) * prog
-                y2 = ln["y1"] + (ln["y2"] - ln["y1"]) * prog
-                fade = max(0.0, 1.0 - max(0.0, lt - 0.35) / 0.40)
-                w_outer = (16 if ln.get("heavy") else 9) * fade
-                w_inner = (6 if ln.get("heavy") else 3) * fade
+                prog = min(1.0, lt / 0.055)
+                fade = max(0.0, 1.0 - max(0.0, lt - 0.14) / 0.28)
+                dx, dy = math.cos(sl["ang"]), math.sin(sl["ang"])
+                px, py = -dy, dx
+                half = sl["half"] * prog
+                lw = (18 if sl["heavy"] else 10) * fade
+                cx_s, cy_s = sl["cx"], sl["cy"]
+                if lw >= 1.0:
+                    for col, mul in (("#120206", 1.65), ("#E61238", 1.0), ("#FFF5F7", 0.38)):
+                        if col == "#FFF5F7" and lt > 0.18:
+                            continue
+                        c.create_polygon(
+                            cx_s - dx * half, cy_s - dy * half,
+                            cx_s + px * lw * mul, cy_s + py * lw * mul,
+                            cx_s + dx * half, cy_s + dy * half,
+                            cx_s - px * lw * mul, cy_s - py * lw * mul,
+                            fill=col, outline="",
+                        )
 
-                if w_outer >= 1:
-                    c.create_line(ln["x1"], ln["y1"], x2, y2, fill="#140206", width=int(w_outer) + 6)
-                    c.create_line(ln["x1"], ln["y1"], x2, y2, fill="#E61238", width=max(1, int(w_outer)))
-                if w_inner >= 1 and lt < 0.34:
-                    c.create_line(ln["x1"], ln["y1"], x2, y2, fill="#FFF5F7", width=max(1, int(w_inner)))
-
-            if 0.25 <= t <= 0.92:
-                st = t - 0.25
-                if st < 0.12:
-                    r = 65 + st * 2000
-                    c.create_oval(tx - r, ty - r, tx + r, ty + r, outline="#FF2E52", width=8)
+            # Phase 3: Shatter explosion + polygonal shards + double shockwave rings!
+            if 0.24 <= t <= 0.98:
+                st = t - 0.24
+                sfade = max(0.0, 1.0 - st / 0.74)
+                if st < 0.18:
+                    r1 = 55 + st * 1850
+                    c.create_oval(tx - r1, ty - r1, tx + r1, ty + r1, outline="#FFF5F7" if st < 0.05 else "#FF1E42", width=max(2, int(10 * (1 - st / 0.18))))
+                    r2 = 25 + st * 1250
+                    c.create_oval(tx - r2, ty - r2, tx + r2, ty + r2, outline="#990B24", width=max(1, int(5 * (1 - st / 0.18))))
                 for sh in shards:
                     sx = sh["x"] + sh["vx"] * st
-                    sy = sh["y"] + sh["vy"] * st + 280 * st * st
-                    sz = max(2, int(sh["size"] * max(0.0, 1.0 - st / 0.67)))
-                    if sz > 2:
-                        c.create_rectangle(sx - sz, sy - sz, sx + sz, sy + sz, fill=sh["color"], outline="")
+                    sy = sh["y"] + sh["vy"] * st + 360 * st * st
+                    sz = sh["sz"] * sfade
+                    if sz > 2.5:
+                        rot = sh["rot"] + sh["spin"] * st
+                        p1 = (sx + math.cos(rot) * sz, sy + math.sin(rot) * sz)
+                        p2 = (sx + math.cos(rot + 2.2) * sz * 0.7, sy + math.sin(rot + 2.2) * sz * 0.7)
+                        p3 = (sx + math.cos(rot + 4.3) * sz * 0.85, sy + math.sin(rot + 4.3) * sz * 0.85)
+                        c.create_polygon(p1[0], p1[1], p2[0], p2[1], p3[0], p3[1], fill=sh["col"], outline="#140206", width=1)
 
-        self._add_effect({"start": time.perf_counter(), "duration": 0.98, "draw": draw})
+        self._add_effect({"start": time.perf_counter(), "duration": 1.00, "draw": draw})
 
     # ------------------------------------------------------------------
     # 3. 長按：領域展開「伏魔御廚子」 (Hold to sustain!) → 放開收尾「竈・開」
@@ -605,10 +684,14 @@ class VFXOverlay:
                     c.create_oval(sx - inner_r, sy - inner_r - 20, sx + inner_r, sy + inner_r - 20, fill="#7A091D", outline="")
 
                 if ease > 0.35:
-                    for mi in range(-7, 8):
-                        mx = sx + mi * 72 + int(math.sin(t * 4 + mi) * 12)
-                        my = sy + 180 + int(math.cos(t * 5 + mi) * 8)
-                        c.create_rectangle(mx - 46, my - 26, mx + 46, my + 26, fill="#220309", outline="#8F0B24", width=2)
+                    # Swirling layered blood-crimson mist & cursed aura pool beneath the Shrine
+                    for mi in range(-5, 6):
+                        mx = sx + mi * 96 + int(math.sin(t * 3.4 + mi * 0.9) * 18)
+                        my = sy + 185 + int(math.cos(t * 4.2 + mi) * 10)
+                        rx_m = 82 + int(math.sin(t * 5.0 + mi) * 14)
+                        ry_m = 28 + int(math.cos(t * 4.0 + mi) * 6)
+                        c.create_oval(mx - rx_m, my - ry_m, mx + rx_m, my + ry_m, fill="#1E0208", outline="#7A071C", width=2)
+                        c.create_oval(mx - int(rx_m * 0.6), my - int(ry_m * 0.55), mx + int(rx_m * 0.6), my + int(ry_m * 0.55), fill="#470512", outline="")
 
                 c.create_image(sx, sy, image=self._shrine_photo, anchor="center")
 
@@ -666,16 +749,41 @@ class VFXOverlay:
                         }
                     )
 
-                # Prune expired & render active slashes
+                # Prune expired & render active tapered needle-sharp slashes
                 live_slashes[:] = [sl for sl in live_slashes if t - sl["t0"] <= 0.30]
                 for sl in live_slashes:
                     lt = t - sl["t0"]
                     fade = 1.0 - lt / 0.30
-                    w = max(2, int(sl["w"] * fade))
-                    c.create_line(sl["x1"] + shake_x, sl["y1"] + shake_y, sl["x2"] + shake_x, sl["y2"] + shake_y, fill="#140206", width=w + 7)
-                    c.create_line(sl["x1"] + shake_x, sl["y1"] + shake_y, sl["x2"] + shake_x, sl["y2"] + shake_y, fill="#FF1A40" if sl["heavy"] else "#D90F35", width=w)
-                    if lt < 0.11:
-                        c.create_line(sl["x1"] + shake_x, sl["y1"] + shake_y, sl["x2"] + shake_x, sl["y2"] + shake_y, fill="#FFFFFF", width=max(2, int(w * 0.45)))
+                    w = max(2.0, sl["w"] * fade)
+                    x1s, y1s = sl["x1"] + shake_x, sl["y1"] + shake_y
+                    x2s, y2s = sl["x2"] + shake_x, sl["y2"] + shake_y
+                    mx_s, my_s = (x1s + x2s) * 0.5, (y1s + y2s) * 0.5
+                    dsx, dsy = x2s - x1s, y2s - y1s
+                    dlen = max(1.0, math.hypot(dsx, dsy))
+                    px_s, py_s = -dsy / dlen, dsx / dlen
+                    # Tapered blade polygon: sharp needle tips, thick glowing center!
+                    c.create_polygon(
+                        x1s, y1s,
+                        mx_s + px_s * (w * 1.35), my_s + py_s * (w * 1.35),
+                        x2s, y2s,
+                        mx_s - px_s * (w * 1.35), my_s - py_s * (w * 1.35),
+                        fill="#140206", outline="",
+                    )
+                    c.create_polygon(
+                        x1s, y1s,
+                        mx_s + px_s * (w * 0.85), my_s + py_s * (w * 0.85),
+                        x2s, y2s,
+                        mx_s - px_s * (w * 0.85), my_s - py_s * (w * 0.85),
+                        fill="#FF1A40" if sl["heavy"] else "#D90F35", outline="",
+                    )
+                    if lt < 0.12:
+                        c.create_polygon(
+                            x1s, y1s,
+                            mx_s + px_s * (w * 0.32), my_s + py_s * (w * 0.32),
+                            x2s, y2s,
+                            mx_s - px_s * (w * 0.32), my_s - py_s * (w * 0.32),
+                            fill="#FFF5F7", outline="",
+                        )
 
                 live_kanji[:] = [ks for ks in live_kanji if t - ks["t0"] <= 0.36]
                 for ks in live_kanji:
@@ -702,28 +810,70 @@ class VFXOverlay:
 
                 if ft < 0.95:
                     ct = ft / 0.95
+                    aim_ang = math.atan2(cy_screen - origin_y, cx_screen - origin_x)
+                    adx, ady = math.cos(aim_ang), math.sin(aim_ang)
+                    apx, apy = -ady, adx
                     for orb in fuga_orbs:
                         r = orb["r0"] * (1.0 - ct * 0.88)
                         ang = orb["ang"] + orb["spin"] * ct
                         ox = origin_x + math.cos(ang) * r
                         oy = origin_y + math.sin(ang) * r
                         sz = orb["sz"]
-                        c.create_rectangle(ox - sz, oy - sz, ox + sz, oy + sz, fill=orb["col"], outline="")
-                    core_r = int(14 + ct * 42)
-                    c.create_oval(origin_x - core_r - 12, origin_y - core_r - 12, origin_x + core_r + 12, origin_y + core_r + 12, outline="#FF4D00", width=6)
-                    c.create_oval(origin_x - core_r, origin_y - core_r, origin_x + core_r, origin_y + core_r, fill="#FFE680", outline="#FF8C00", width=4)
+                        c.create_oval(ox - sz, oy - sz, ox + sz, oy + sz, fill=orb["col"], outline="")
+                    # Anime flaming bow drawn at Sukuna's hands + notched blazing fire arrow!
+                    bow_span = 46 + ct * 38
+                    draw_back = 18 + ct * 36
+                    tip_x, tip_y = origin_x + adx * (34 + ct * 28), origin_y + ady * (34 + ct * 28)
+                    top_x, top_y = origin_x + apx * bow_span - adx * 8, origin_y + apy * bow_span - ady * 8
+                    bot_x, bot_y = origin_x - apx * bow_span - adx * 8, origin_y - apy * bow_span - ady * 8
+                    nock_x, nock_y = origin_x - adx * draw_back, origin_y - ady * draw_back
+                    # Curved fire bow limbs
+                    c.create_line(top_x, top_y, tip_x, tip_y, bot_x, bot_y, smooth=True, fill="#FF4D00", width=12)
+                    c.create_line(top_x, top_y, tip_x, tip_y, bot_x, bot_y, smooth=True, fill="#FFE680", width=5)
+                    # Glowing bowstring pulled back
+                    c.create_line(top_x, top_y, nock_x, nock_y, bot_x, bot_y, fill="#FFD036", width=3)
+                    # Notched blazing arrow shaft + fiery arrowhead
+                    arr_tip_x, arr_tip_y = origin_x + adx * (58 + ct * 30), origin_y + ady * (58 + ct * 30)
+                    c.create_line(nock_x, nock_y, arr_tip_x, arr_tip_y, fill="#FF5500", width=11)
+                    c.create_line(nock_x, nock_y, arr_tip_x, arr_tip_y, fill="#FFFBE6", width=4)
+                    c.create_polygon(
+                        arr_tip_x + adx * 24, arr_tip_y + ady * 24,
+                        arr_tip_x - adx * 10 + apx * 14, arr_tip_y - ady * 10 + apy * 14,
+                        arr_tip_x - adx * 4, arr_tip_y - ady * 4,
+                        arr_tip_x - adx * 10 - apx * 14, arr_tip_y - ady * 10 - apy * 14,
+                        fill="#FFF6B3", outline="#FF4D00", width=2,
+                    )
                 else:
                     emit_phase("fuga_shoot")
                     prog = min(1.0, (ft - 0.95) / 0.45)
+                    aim_ang = math.atan2(cy_screen - origin_y, cx_screen - origin_x)
+                    adx, ady = math.cos(aim_ang), math.sin(aim_ang)
+                    apx, apy = -ady, adx
                     ax = origin_x + (cx_screen - origin_x) * prog
                     ay = origin_y + (cy_screen - origin_y) * prog
-                    tx = origin_x + (cx_screen - origin_x) * max(0.0, prog - 0.42)
-                    ty = origin_y + (cy_screen - origin_y) * max(0.0, prog - 0.42)
-                    c.create_line(tx, ty, ax, ay, fill="#D92600", width=42, capstyle="round")
-                    c.create_line(tx, ty, ax, ay, fill="#FF8C00", width=26, capstyle="round")
-                    c.create_line(tx, ty, ax, ay, fill="#FFF6B3", width=11, capstyle="round")
-                    c.create_rectangle(ax - 28, ay - 28, ax + 28, ay + 28, fill="#FF5500", outline="")
-                    c.create_rectangle(ax - 16, ay - 16, ax + 16, ay + 16, fill="#FFFBE0", outline="")
+                    tx = origin_x + (cx_screen - origin_x) * max(0.0, prog - 0.50)
+                    ty = origin_y + (cy_screen - origin_y) * max(0.0, prog - 0.50)
+                    # Roaring tapered flame cone wake behind the arrow
+                    c.create_polygon(
+                        ax + adx * 36, ay + ady * 36,
+                        tx + apx * 46, ty + apy * 46,
+                        tx - adx * 24, ty - ady * 24,
+                        tx - apx * 46, ty - apy * 46,
+                        fill="#CC2200", outline="",
+                    )
+                    c.create_polygon(
+                        ax + adx * 32, ay + ady * 32,
+                        tx + apx * 24, ty + apy * 24,
+                        tx - adx * 12, ty - ady * 12,
+                        tx - apx * 24, ty - apy * 24,
+                        fill="#FF8C1A", outline="",
+                    )
+                    c.create_polygon(
+                        ax + adx * 28, ay + ady * 28,
+                        tx + apx * 9, ty + apy * 9,
+                        tx - apx * 9, ty - apy * 9,
+                        fill="#FFFBE6", outline="",
+                    )
 
             # ---- STAGE 5: Colossal Pixel-Art Thermobaric Fire Pillar (ft: 1.40 - 3.75s) ----
             if in_fuga and ft >= 1.40:
@@ -735,30 +885,37 @@ class VFXOverlay:
                     fr = 80 + bt * max(self.sw, self.sh) * 3.2
                     c.create_oval(cx_screen - fr, cy_screen - fr, cx_screen + fr, cy_screen + fr, outline="#FFF8D6", width=26)
 
-                expand = min(1.0, bt / 0.20)
+                expand = min(1.0, bt / 0.18)
                 pillar_scale = expand * (0.35 + 0.65 * fade)
                 if pillar_scale > 0.08:
-                    for stp in flame_strips:
-                        fx = cx_screen + int(stp["x_off"] * pillar_scale * 2.2) + shake_x
-                        fw = max(6, int(stp["w"] * pillar_scale))
-                        wave = int(math.sin(bt * stp["speed"] + stp["phase"]) * 18)
-                        dist_ratio = abs(stp["x_off"]) / max(1.0, self.sw * 0.28)
-                        if dist_ratio < 0.22:
-                            col = "#FFFBE6" if bt < 1.0 else "#FFE066"
-                        elif dist_ratio < 0.48:
-                            col = "#FFD036"
-                        elif dist_ratio < 0.76:
-                            col = "#FF6A00"
-                        else:
-                            col = "#B81D00"
-                        c.create_rectangle(fx - fw + wave, 0, fx + fw + wave, self.sh, fill=col, outline="")
+                    # Sculpted thermobaric fire column (flared base + twisting helical ribbons)
+                    base_hw = int(self.sw * 0.25 * pillar_scale)
+                    mid_hw = int(self.sw * 0.16 * pillar_scale)
+                    top_hw = int(self.sw * 0.28 * pillar_scale)
+                    for col, mul in (("#9E1600", 1.18), ("#FF5E00", 0.88), ("#FFD036", 0.56), ("#FFFBE6", 0.28)):
+                        wob1 = int(math.sin(bt * 16.0) * 14 * mul)
+                        wob2 = int(math.cos(bt * 19.0) * 12 * mul)
+                        c.create_polygon(
+                            cx_screen - base_hw * mul + shake_x, self.sh,
+                            cx_screen - mid_hw * mul + wob1 + shake_x, int(self.sh * 0.52),
+                            cx_screen - top_hw * mul + wob2 + shake_x, int(self.sh * 0.14),
+                            cx_screen + top_hw * mul + wob2 + shake_x, int(self.sh * 0.14),
+                            cx_screen + mid_hw * mul + wob1 + shake_x, int(self.sh * 0.52),
+                            cx_screen + base_hw * mul + shake_x, self.sh,
+                            fill=col, outline="", smooth=True,
+                        )
 
+                    # Multi-lobed volcanic mushroom-cloud crown
                     crown_w = int(self.sw * 0.44 * expand * (0.55 + 0.45 * fade))
-                    crown_h = int(self.sh * 0.26 * expand * (0.55 + 0.45 * fade))
+                    crown_h = int(self.sh * 0.24 * expand * (0.55 + 0.45 * fade))
                     cy_crown = int(self.sh * 0.16) + shake_y
-                    c.create_oval(cx_screen - crown_w, cy_crown - crown_h, cx_screen + crown_w, cy_crown + crown_h, fill="#CC2400", outline="#FF7B14", width=8)
-                    c.create_oval(cx_screen - int(crown_w * 0.72), cy_crown - int(crown_h * 0.72), cx_screen + int(crown_w * 0.72), cy_crown + int(crown_h * 0.72), fill="#FF8C1A", outline="")
-                    c.create_oval(cx_screen - int(crown_w * 0.42), cy_crown - int(crown_h * 0.45), cx_screen + int(crown_w * 0.42), cy_crown + int(crown_h * 0.45), fill="#FFF2A6", outline="")
+                    for lobe_dx, lobe_dy, l_sc in ((-0.52, 0.12, 0.68), (0.52, 0.12, 0.68), (0.0, -0.10, 0.86)):
+                        lx_c = cx_screen + int(crown_w * lobe_dx) + shake_x
+                        ly_c = cy_crown + int(crown_h * lobe_dy)
+                        rw_l, rh_l = int(crown_w * 0.58 * l_sc), int(crown_h * l_sc)
+                        c.create_oval(lx_c - rw_l, ly_c - rh_l, lx_c + rw_l, ly_c + rh_l, fill="#B81D00", outline="#FF6A00", width=5)
+                        c.create_oval(lx_c - int(rw_l * 0.72), ly_c - int(rh_l * 0.72), lx_c + int(rw_l * 0.72), ly_c + int(rh_l * 0.72), fill="#FF8C1A", outline="")
+                        c.create_oval(lx_c - int(rw_l * 0.40), ly_c - int(rh_l * 0.42), lx_c + int(rw_l * 0.40), ly_c + int(rh_l * 0.42), fill="#FFF2A6", outline="")
 
                 for ring_i in range(4):
                     rt = bt - ring_i * 0.09
@@ -886,19 +1043,49 @@ class VFXOverlay:
             # Stage 0: Chanting & Space-Warp Charge (0.00 - 2.05s)
             if t < 2.05:
                 emit("ws_charge")
-                # Contracting black-red cursed energy rings around Sukuna
                 prog = t / 2.05
-                for ri in range(3):
-                    rr = max(14, int((210 - ri * 55) * (1.0 - prog * 0.72)))
-                    col = ("#140206", "#FF1E42", "#FFFFFF")[ri]
-                    c.create_oval(origin_x - rr, origin_y - rr, origin_x + rr, origin_y + rr, outline=col, width=5)
+                # Swirling black-red cursed vortex arcs + crackling spatial lightning around Sukuna
+                for ri in range(4):
+                    rr = max(16, int((230 - ri * 46) * (1.0 - prog * 0.68)))
+                    start_deg = (t * (180 + ri * 95) * (1 if ri % 2 == 0 else -1)) % 360
+                    col = ("#140206", "#E61238", "#FF4D6D", "#FFFFFF")[ri]
+                    c.create_arc(
+                        origin_x - rr, origin_y - rr, origin_x + rr, origin_y + rr,
+                        start=start_deg, extent=135, style="arc", outline=col, width=max(3, 7 - ri),
+                    )
+                if int(t * 20) % 2 == 0:
+                    for _ in range(3):
+                        ang_b = random.uniform(0, math.tau)
+                        bpts = [origin_x, origin_y]
+                        for seg in range(1, 5):
+                            d_b = seg * (36 + prog * 28)
+                            j_b = random.uniform(-0.35, 0.35)
+                            bpts.extend([origin_x + math.cos(ang_b + j_b) * d_b, origin_y + math.sin(ang_b + j_b) * d_b])
+                        c.create_line(*bpts, fill="#120206", width=7)
+                        c.create_line(*bpts, fill="#FF1E42", width=3)
+
+                # Pre-cut razor sightline flash right before reality splits!
+                if t >= 1.82:
+                    ang_pre = math.radians(-26)
+                    hspan = max(self.sw, self.sh) * 0.78
+                    c.create_line(
+                        cut_cx - math.cos(ang_pre) * hspan, cut_cy - math.sin(ang_pre) * hspan,
+                        cut_cx + math.cos(ang_pre) * hspan, cut_cy + math.sin(ang_pre) * hspan,
+                        fill="#FFFFFF" if int(t * 40) % 2 == 0 else "#FF1E42", width=3,
+                    )
 
                 for idx, (ct0, text, col, pid) in enumerate(chants):
                     if t >= ct0:
                         emit(pid)
-                        cy_ch = int(self.sh * 0.18) + idx * 62
-                        cx_ch = cx + (-180 if idx == 0 else (180 if idx == 1 else 0))
-                        c.create_rectangle(cx_ch - 165, cy_ch - 24, cx_ch + 165, cy_ch + 24, fill="#120206", outline=col, width=3)
+                        slide = min(1.0, (t - ct0) / 0.16)
+                        ease_s = 1.0 - (1.0 - slide) ** 3
+                        cy_ch = int(self.sh * 0.18) + idx * 66
+                        target_x_ch = cx + (-185 if idx == 0 else (185 if idx == 1 else 0))
+                        cx_ch = target_x_ch + int((1.0 - ease_s) * (-120 if idx == 0 else (120 if idx == 1 else 0)))
+                        c.create_rectangle(cx_ch - 175, cy_ch - 26, cx_ch + 175, cy_ch + 26, fill="#100205", outline=col, width=3)
+                        c.create_line(cx_ch - 175, cy_ch - 26, cx_ch - 145, cy_ch - 26, fill="#FFFFFF", width=4)
+                        c.create_line(cx_ch + 145, cy_ch + 26, cx_ch + 175, cy_ch + 26, fill="#FFFFFF", width=4)
+                        c.create_text(cx_ch + 2, cy_ch + 2, text=f"『 {text} 』", font=("Microsoft JhengHei UI", 24, "bold"), fill="#26030A")
                         c.create_text(cx_ch, cy_ch, text=f"『 {text} 』", font=("Microsoft JhengHei UI", 24, "bold"), fill=col)
 
             # Stage 1: WORLD-CUTTING SLASH tearing across the entire screen! (2.05 - 4.20s)
@@ -906,42 +1093,65 @@ class VFXOverlay:
                 emit("ws_slash")
                 st = t - 2.05
                 fade = max(0.0, 1.0 - st / 2.15)
-                cut_prog = min(1.0, st / 0.14)
+                cut_prog = min(1.0, st / 0.12)
 
-                # Diagonal slash passing straight through (cut_cx, cut_cy) — right through Gojo if coexisting!
-                half_span = max(self.sw, self.sh) * 0.75
+                half_span = max(self.sw, self.sh) * 0.78
                 ang_cut = math.radians(-26)
-                dx_c, dy_c = math.cos(ang_cut) * half_span, math.sin(ang_cut) * half_span
-                x1 = int(cut_cx - dx_c) + shake_x
-                y1 = int(cut_cy - dy_c) + shake_y
-                x2 = int(x1 + dx_c * 2 * cut_prog)
-                y2 = int(y1 + dy_c * 2 * cut_prog)
+                ux_c, uy_c = math.cos(ang_cut), math.sin(ang_cut)
+                px_c, py_c = -uy_c, ux_c
+                x1 = cut_cx - ux_c * half_span + shake_x
+                y1 = cut_cy - uy_c * half_span + shake_y
+                x2 = x1 + ux_c * half_span * 2 * cut_prog
+                y2 = y1 + uy_c * half_span * 2 * cut_prog
+                mx_c, my_c = (x1 + x2) * 0.5, (y1 + y2) * 0.5
 
-                # Dimensional pitch-black rift widening & snapping shut
-                rift_w = int(92 * min(1.0, st / 0.12) * fade)
-                if rift_w > 4:
-                    c.create_line(x1, y1, x2, y2, fill="#FF1E42", width=rift_w + 26)
-                    c.create_line(x1, y1, x2, y2, fill="#050103", width=rift_w)
-                    c.create_line(x1, y1, x2, y2, fill="#FFFFFF", width=max(3, int(rift_w * 0.25)))
+                # Tapered dimensional rift polygon (razor tips, massive pitch-black void tear in center!)
+                rift_hw = 58 * min(1.0, st / 0.10) * fade
+                if rift_hw > 2.5:
+                    for col, mul in (("#FF1E42", 1.42), ("#050103", 1.0), ("#FFFFFF", 0.24)):
+                        if col == "#FFFFFF" and st > 0.65:
+                            continue
+                        c.create_polygon(
+                            x1, y1,
+                            mx_c + px_c * rift_hw * mul, my_c + py_c * rift_hw * mul,
+                            x2, y2,
+                            mx_c - px_c * rift_hw * mul, my_c - py_c * rift_hw * mul,
+                            fill=col, outline="",
+                        )
 
-                # Secondary space-distortion cracks along the cut
-                if st < 1.2:
-                    for k in range(5):
-                        px = x1 + (x2 - x1) * (0.15 + k * 0.17)
-                        py = y1 + (y2 - y1) * (0.15 + k * 0.17)
-                        c.create_line(px - 60, py - 90, px + 60, py + 90, fill="#FF2E52", width=4)
+                # Parallel reality-displacement ghost fractures & crackling spatial lightning across the tear
+                if st < 1.35:
+                    for offset_r in (-rift_hw * 1.9 - 18, rift_hw * 1.9 + 18):
+                        c.create_line(
+                            x1 + px_c * offset_r, y1 + py_c * offset_r,
+                            x2 + px_c * offset_r, y2 + py_c * offset_r,
+                            fill="#FF2E52", width=max(1, int(3 * fade)), dash=(18, 12),
+                        )
+                    for k in range(6):
+                        frac = 0.12 + k * 0.15
+                        bx = x1 + (x2 - x1) * frac
+                        by = y1 + (y2 - y1) * frac
+                        jx1, jy1 = bx + px_c * random.uniform(-95, -35), by + py_c * random.uniform(-95, -35)
+                        jx2, jy2 = bx + px_c * random.uniform(35, 95), by + py_c * random.uniform(35, 95)
+                        c.create_line(jx1, jy1, bx + random.uniform(-18, 18), by + random.uniform(-18, 18), jx2, jy2, fill="#FF2E52", width=4)
+                        if st < 0.45:
+                            c.create_line(jx1, jy1, bx, by, jx2, jy2, fill="#FFFFFF", width=2)
 
                 for sh in shards:
                     sx = sh["x"] + sh["vx"] * st
                     sy = sh["y"] + sh["vy"] * st
-                    sz = max(2, int(sh["sz"] * fade))
-                    if sz > 2:
-                        c.create_rectangle(sx - sz, sy - sz, sx + sz, sy + sz, fill=sh["col"], outline="")
+                    sz = sh["sz"] * fade
+                    if sz > 2.5:
+                        c.create_polygon(
+                            sx, sy - sz, sx + sz * 0.85, sy + sz * 0.5, sx - sz * 0.7, sy + sz * 0.8,
+                            fill=sh["col"], outline="#140206", width=1,
+                        )
 
                 if st < 1.85:
                     ty_t = int(self.sh * 0.22) + shake_y
-                    c.create_text(cx + 5, ty_t + 5, text="斬斷世界之「解」", font=("Microsoft JhengHei UI", 52, "bold"), fill="#140206")
-                    c.create_text(cx, ty_t, text="斬斷世界之「解」", font=("Microsoft JhengHei UI", 52, "bold"), fill="#FF2E52")
+                    c.create_text(cx + 5, ty_t + 5, text="斬斷世界之「解」", font=("Microsoft JhengHei UI", 54, "bold"), fill="#140206")
+                    c.create_text(cx + 2, ty_t + 2, text="斬斷世界之「解」", font=("Microsoft JhengHei UI", 54, "bold"), fill="#7A071C")
+                    c.create_text(cx, ty_t, text="斬斷世界之「解」", font=("Microsoft JhengHei UI", 54, "bold"), fill="#FF2E52")
 
             if bh > 0:
                 c.create_rectangle(0, 0, self.sw, bh, fill="#0A0204", outline="")
