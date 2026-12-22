@@ -461,7 +461,9 @@ class SukunaDesktopPet:
                 elif not is_clash:
                     self._say("呵，無趣。", duration=1.8, color="#FF5C77")
 
-        self._domain_release_cb = self.vfx.play_domain_and_fuga(cx, cy, on_phase=on_phase, on_complete=on_done)
+        self._domain_release_cb = self.vfx.play_domain_and_fuga(
+            cx, cy, on_phase=on_phase, on_complete=on_done, is_clash=is_clash, sukuna_wins_clash=sukuna_wins
+        )
 
         if is_clash and clash is not None:
             delay_ms = max(800, int((float(clash["resolve_at"]) - time.time()) * 1000))

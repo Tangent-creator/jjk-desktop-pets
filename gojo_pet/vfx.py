@@ -428,8 +428,9 @@ class GojoVFXOverlay:
         on_phase: Callable[[str], None],
         on_complete: Callable[[], None],
         is_clash: bool = False,
+        gojo_wins_clash: bool = True,
     ) -> Callable[[str], None]:
-        """Pure holdable Unlimited Void. Returns release(outcome='normal'|'win'|'lose')."""
+        """Pure holdable Unlimited Void, or Left-Side Domain Clash pushing against Malevolent Shrine."""
         cx = self.sw // 2
         cy = self.sh // 2
 
@@ -458,17 +459,38 @@ class GojoVFXOverlay:
             c = self.canvas
             es = state["end_start"]
             ending = isinstance(es, float) and t >= es
-            et = (t - es) if ending else 0.0  # 0.0 -> 1.6s
+            et = (t - es) if ending else 0.0
             outcome = str(state["outcome"])
 
-            shake_x = random.randint(-7, 7) if (0.05 <= t <= 0.45 or (ending and outcome == "lose" and et < 0.7)) else 0
-            shake_y = random.randint(-7, 7) if (0.05 <= t <= 0.45 or (ending and outcome == "lose" and et < 0.7)) else 0
+            # Tug-of-war collision seam & Void center X during Domain Clash!
+            if is_clash:
+                if not ending:
+                    # Oscillating tug-of-war leaning toward winner near end of clash
+                    lean = min(1.0, max(0.0, (t - 2.4) / 2.2)) * (140 if gojo_wins_clash else -140)
+                    seam_x = int(cx + math.sin(t * 9.5) * 45 + math.sin(t * 23.0) * 18 + lean)
+                    void_x = int(self.sw * 0.24 + (seam_x - cx) * 0.35)
+                elif outcome == "win":
+                    # Surge to center screen as the sole remaining domain!
+                    surge = min(1.0, et / 0.45)
+                    ease = 1.0 - (1.0 - surge) ** 3
+                    seam_x = int(cx + (self.sw - cx + 60) * ease)
+                    void_x = int(self.sw * 0.26 + (cx - self.sw * 0.26) * ease)
+                else:
+                    seam_x = int(cx - 220)
+                    void_x = int(self.sw * 0.22)
+            else:
+                seam_x = self.sw
+                void_x = cx
+
+            shake_x = random.randint(-8, 8) if (0.05 <= t <= 0.45 or (is_clash and not ending and t > 0.8) or (ending and outcome == "lose" and et < 0.7)) else 0
+            shake_y = random.randint(-8, 8) if (0.05 <= t <= 0.45 or (is_clash and not ending and t > 0.8) or (ending and outcome == "lose" and et < 0.7)) else 0
 
             bar_h = 68
             if t < 0.30:
                 bh = int(bar_h * (t / 0.30))
-            elif ending and et > 1.10:
-                bh = int(bar_h * max(0.0, (1.60 - et) / 0.50))
+            elif ending and et > (2.10 if outcome == "win" else 1.05):
+                total_e = 2.60 if outcome == "win" else 1.55
+                bh = int(bar_h * max(0.0, (total_e - et) / 0.50))
             else:
                 bh = bar_h
 
@@ -476,13 +498,15 @@ class GojoVFXOverlay:
             if t >= 2.1 and not ending:
                 emit("void_loop")
 
-            if not ending or et < 1.25:
+            # Draw Unlimited Void domain (confined to left of seam_x during clash; full screen if solo or winner!)
+            if not ending or (outcome == "win" and et < 2.35) or (outcome == "normal" and et < 1.25) or (outcome == "lose" and et < 0.45):
                 border_col = "#33E6FF" if int(t * 12) % 2 == 0 else "#1E4BFF"
-                if ending and outcome == "lose":
-                    border_col = "#FF1E42"
-                c.create_rectangle(0, 0, self.sw, self.sh, outline=border_col, width=28)
+                if is_clash and not ending:
+                    c.create_rectangle(0, 0, max(20, seam_x), self.sh, outline=border_col, width=22)
+                else:
+                    c.create_rectangle(0, 0, self.sw, self.sh, outline=border_col, width=28)
 
-                if t < 1.3:
+                if t < 1.3 and not is_clash:
                     for ri in range(3):
                         rt = t - ri * 0.14
                         if 0 < rt < 1.1:
@@ -492,39 +516,63 @@ class GojoVFXOverlay:
 
                 for st in stars:
                     cyc = (t * 0.65 + st["offset"]) % 1.0
-                    r1 = 90 + cyc * max(self.sw, self.sh) * 0.72
+                    r1 = 75 + cyc * max(self.sw, self.sh) * (0.42 if (is_clash and not ending) else 0.72)
                     r2 = r1 + st["len"] * (0.4 + cyc)
                     dx, dy = math.cos(st["ang"]), math.sin(st["ang"])
-                    c.create_line(cx + dx * r1, cy + dy * r1, cx + dx * r2, cy + dy * r2, fill=st["col"], width=3 if cyc > 0.5 else 2)
+                    sx1, sy1 = void_x + dx * r1, cy + dy * r1
+                    sx2, sy2 = void_x + dx * r2, cy + dy * r2
+                    if not (is_clash and not ending) or (sx1 < seam_x and sx2 < seam_x):
+                        c.create_line(sx1, sy1, sx2, sy2, fill=st["col"], width=3 if cyc > 0.5 else 2)
 
                 for ri in range(3):
-                    rr = 220 + ri * 75 + int(math.sin(t * 5.0 + ri * 2.0) * 16)
-                    c.create_oval(cx - rr, cy - rr, cx + rr, cy + rr, outline="#4D94FF" if ri % 2 == 0 else "#A3F7FF", width=3, dash=(14, 10))
+                    rr = (170 if (is_clash and not ending) else 220) + ri * 65 + int(math.sin(t * 5.0 + ri * 2.0) * 14)
+                    c.create_oval(void_x - rr, cy - rr, void_x + rr, cy + rr, outline="#4D94FF" if ri % 2 == 0 else "#A3F7FF", width=3, dash=(14, 10))
 
-                if t >= 0.45 and not (ending and outcome == "lose" and et > 0.5):
-                    c.create_image(cx + shake_x, cy + shake_y, image=self._void_photo, anchor="center")
+                if t >= 0.35:
+                    c.create_image(void_x + shake_x, cy + shake_y, image=self._void_photo, anchor="center")
 
-            if 0.15 <= t <= 2.15 and not ending:
-                bx, by = cx + shake_x, int(self.sh * 0.17) + shake_y
-                c.create_rectangle(bx - 370, by - 58, bx + 370, by + 58, fill="#060B1A", outline="#33E6FF", width=4)
-                top_lbl = "領  域  對  決" if is_clash else "領  域  展  開"
-                c.create_text(bx, by - 22, text=top_lbl, font=("Microsoft JhengHei UI", 18, "bold"), fill="#B3F5FF")
-                c.create_text(bx + 3, by + 18, text="無  量  空  處", font=("Microsoft JhengHei UI", 38, "bold"), fill="#0A2852")
-                c.create_text(bx, by + 15, text="無  量  空  處", font=("Microsoft JhengHei UI", 38, "bold"), fill="#5CEEFF")
+                # Violent jagged energy collision seam between Unlimited Void & Malevolent Shrine!
+                if is_clash and not ending and t >= 0.45:
+                    pts = []
+                    for yy in range(bh, self.sh - bh + 20, 32):
+                        pts.extend([seam_x + random.randint(-18, 18), yy])
+                    if len(pts) >= 4:
+                        c.create_line(*pts, fill="#33E6FF", width=18)
+                        c.create_line(*pts, fill="#FF1E42", width=10)
+                        c.create_line(*pts, fill="#FFFFFF", width=4)
+                    # Collision shockwave sparks at center seam
+                    for _ in range(10):
+                        sy_sp = random.randint(bh + 20, self.sh - bh - 20)
+                        sz = random.choice([6, 10, 14])
+                        col = random.choice(["#FFFFFF", "#33E6FF", "#FF1E42"])
+                        c.create_rectangle(seam_x - sz + random.randint(-28, 28), sy_sp - sz, seam_x + sz, sy_sp + sz, fill=col, outline="")
+
+            if 0.15 <= t <= 2.35 and not ending:
+                bx, by = cx + shake_x, int(self.sh * 0.16) + shake_y
+                if is_clash:
+                    c.create_rectangle(bx - 420, by - 56, bx + 420, by + 56, fill="#090716", outline="#FFFFFF", width=4)
+                    c.create_text(bx, by - 22, text="領  域  對  決", font=("Microsoft JhengHei UI", 18, "bold"), fill="#FFFFFF")
+                    c.create_text(bx - 165, by + 16, text="無量空處", font=("Microsoft JhengHei UI", 32, "bold"), fill="#5CEEFF")
+                    c.create_text(bx, by + 16, text="VS", font=("Microsoft JhengHei UI", 26, "bold"), fill="#FFD036")
+                    c.create_text(bx + 175, by + 16, text="伏魔御廚子", font=("Microsoft JhengHei UI", 32, "bold"), fill="#FF2247")
+                else:
+                    c.create_rectangle(bx - 370, by - 58, bx + 370, by + 58, fill="#060B1A", outline="#33E6FF", width=4)
+                    c.create_text(bx, by - 22, text="領  域  展  開", font=("Microsoft JhengHei UI", 18, "bold"), fill="#B3F5FF")
+                    c.create_text(bx + 3, by + 18, text="無  量  空  處", font=("Microsoft JhengHei UI", 38, "bold"), fill="#0A2852")
+                    c.create_text(bx, by + 15, text="無  量  空  處", font=("Microsoft JhengHei UI", 38, "bold"), fill="#5CEEFF")
 
             if ending:
                 if outcome == "win":
-                    by = int(self.sh * 0.22)
-                    c.create_rectangle(cx - 320, by - 52, cx + 320, by + 52, fill="#061229", outline="#33E6FF", width=4)
-                    c.create_text(cx, by - 16, text="領 域 戰 勝 利 ！", font=("Microsoft JhengHei UI", 16, "bold"), fill="#B3F5FF")
+                    by = int(self.sh * 0.20)
+                    c.create_rectangle(cx - 330, by - 54, cx + 330, by + 54, fill="#061229", outline="#33E6FF", width=4)
+                    c.create_text(cx, by - 18, text="無 量 空 處  完 全 壓 制 ！", font=("Microsoft JhengHei UI", 16, "bold"), fill="#B3F5FF")
                     c.create_text(cx, by + 18, text="弱 い も ！ ( Y O A I M O )", font=("Microsoft JhengHei UI", 28, "bold"), fill="#5CEEFF")
-                elif outcome == "lose" and et < 1.0:
-                    # Shattered barrier cracks!
+                elif outcome == "lose" and et < 0.95:
                     for ci in range(8):
                         ang = ci * (math.tau / 8)
-                        c.create_line(cx, cy, cx + math.cos(ang) * 700, cy + math.sin(ang) * 500, fill="#FF1E42", width=6)
+                        c.create_line(void_x, cy, void_x + math.cos(ang) * 520, cy + math.sin(ang) * 420, fill="#FF1E42", width=6)
 
-            if bh > 0:
+            if bh > 0 and not (ending and outcome == "lose" and et > 0.35):
                 c.create_rectangle(0, 0, self.sw, bh, fill="#050814", outline="")
                 c.create_line(0, bh, self.sw, bh, fill="#33E6FF", width=3)
                 c.create_rectangle(0, self.sh - bh, self.sw, self.sh, fill="#050814", outline="")
@@ -551,6 +599,6 @@ class GojoVFXOverlay:
                 es = max(now_t, 1.8)
                 state["end_start"] = es
                 state["outcome"] = outcome
-                eff_dict["duration"] = es + (2.6 if outcome == "win" else 1.55)
+                eff_dict["duration"] = es + (2.6 if outcome == "win" else (0.95 if outcome == "lose" else 1.55))
 
         return release

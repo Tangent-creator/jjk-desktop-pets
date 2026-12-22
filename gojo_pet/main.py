@@ -449,8 +449,9 @@ class GojoDesktopPet:
                 if not is_clash:
                     self._say("就這？", duration=1.6, color="#33E6FF")
 
+        gojo_wins = bool(is_clash and clash.get("winner") == "gojo")
         self._void_release_cb = self.vfx.play_void(
-            cx, cy, on_phase=on_phase, on_complete=on_done, is_clash=is_clash
+            cx, cy, on_phase=on_phase, on_complete=on_done, is_clash=is_clash, gojo_wins_clash=gojo_wins
         )
 
         if is_clash and clash is not None:
