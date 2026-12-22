@@ -60,16 +60,25 @@ def open_yuai_dj_youtube() -> None:
     threading.Thread(target=_worker, daemon=True).start()
 
 
+_LAST_GOOD_STATE: dict = {}
+
+
 def _read_state() -> dict:
-    try:
-        if os.path.exists(ARENA_FILE):
+    global _LAST_GOOD_STATE
+    for _ in range(5):
+        try:
+            if not os.path.exists(ARENA_FILE):
+                _LAST_GOOD_STATE = {}
+                return {}
             with open(ARENA_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
                 if isinstance(data, dict):
+                    _LAST_GOOD_STATE = data
                     return data
-    except Exception:
-        pass
-    return {}
+        except Exception:
+            time.sleep(0.01)
+    # On transient file-replace lock, return a copy of last known good state instead of empty {}
+    return dict(_LAST_GOOD_STATE)
 
 
 def _write_state(data: dict) -> None:
@@ -90,6 +99,7 @@ class ArenaLink:
         self.master = master  # "sukuna" if Mahoraga was summoned by Sukuna
         self.other = "gojo" if pet_name == "sukuna" else "sukuna"
         self.pid = os.getpid()
+        self.created_at = time.time()
         self.coexisting = False
         self.battle_enabled = True
         self._seen_clash_id: str = ""
@@ -147,7 +157,7 @@ class ArenaLink:
         now = time.time()
         data = _read_state()
         info = data.get(who)
-        return isinstance(info, dict) and (now - float(info.get("ts", 0.0))) < 3.5
+        return isinstance(info, dict) and (now - float(info.get("ts", 0.0))) < 5.0
 
     def is_mahoraga_alive(self) -> bool:
         return self.is_alive("mahoraga")
@@ -288,7 +298,7 @@ class ArenaLink:
         _write_state(data)
 
     def poll_mahoraga_kill(self) -> dict | None:
-        """For Mahoraga: return fatal kill event if hit by a Domain or Middle-Click Ultimate."""
+        """For Mahoraga: ONLY accept fatal Domain or Middle-Click Ultimate hits occurring AFTER spawn."""
         now = time.time()
         data = _read_state()
         ev = data.get("mahoraga_kill")
@@ -298,7 +308,10 @@ class ArenaLink:
         if not kid or kid == self._seen_maho_kill_id:
             return None
         self._seen_maho_kill_id = kid
-        if (now - float(ev.get("ts", 0.0))) > 4.0:
+        ev_ts = float(ev.get("ts", 0.0))
+        if ev_ts < self.created_at or (now - ev_ts) > 4.0:
+            return None
+        if ev.get("cause") not in ("void", "domain", "hollow_purple", "world_slash"):
             return None
         # If summoned by Sukuna, Sukuna's own skills don't kill his own Mahoraga!
         if self.master and ev.get("by") == self.master:
@@ -356,7 +369,7 @@ class ArenaLink:
         _write_state(data)
 
     def poll_master_died(self) -> bool:
-        """For summoned Mahoraga: return True if its summoner just died/was defeated."""
+        """For summoned Mahoraga: return True if its summoner died AFTER Mahoraga was summoned."""
         if not self.master:
             return False
         now = time.time()
@@ -368,7 +381,8 @@ class ArenaLink:
         if not mid or mid == self._seen_master_died_id:
             return False
         self._seen_master_died_id = mid
-        return (now - float(ev.get("ts", 0.0))) < 4.0
+        ev_ts = float(ev.get("ts", 0.0))
+        return ev_ts >= self.created_at and (now - ev_ts) < 4.0
 
     def send_erase_kill(self, target: str) -> None:
         """300%+ Giant Mahoraga attack completely erases the hit character from the desktop!"""

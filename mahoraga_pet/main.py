@@ -133,6 +133,7 @@ class MahoragaDesktopPet:
         self._long_press_job: str | None = None
         self._pose_reset_job: str | None = None
         self._spawn_time = time.perf_counter()
+        self._master_missing_ticks = 0
 
         self._anim_tick = 0
         self._walk_target_x: int | None = None
@@ -450,9 +451,17 @@ class MahoragaDesktopPet:
 
         # If summoned by Sukuna and Sukuna dies/is defeated or closes -> Mahoraga dies too!
         if self.master == "sukuna":
-            if self.arena.poll_master_died() or (now - self._spawn_time > 3.0 and not self.arena.is_alive("sukuna")):
+            if self.arena.poll_master_died():
                 self.trigger_death("master_died")
                 return
+            if now - self._spawn_time > 4.0:
+                if not self.arena.is_alive("sukuna"):
+                    self._master_missing_ticks += 1
+                    if self._master_missing_ticks >= 5:
+                        self.trigger_death("master_died")
+                        return
+                else:
+                    self._master_missing_ticks = 0
 
         # Check if vaporized by a Domain Expansion or Middle-Click Ultimate!
         kill = self.arena.poll_mahoraga_kill()
