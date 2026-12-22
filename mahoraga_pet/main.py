@@ -42,6 +42,7 @@ def _enable_dpi_awareness() -> None:
 
 class MahoragaDesktopPet:
     DOUBLE_CLICK_MS = 260
+    LONG_PRESS_MS = 360
     DRAG_THRESHOLD_PX = 7
     WHEEL_INTERVAL_SEC = 6.7
     GROWTH_RATE = 1.067  # +6.7% per wheel turn, NO UPPER LIMIT!
@@ -125,8 +126,11 @@ class MahoragaDesktopPet:
         self._win_start_x = 0
         self._win_start_y = 0
         self._dragging = False
+        self._long_press_fired = False
         self._single_click_job: str | None = None
+        self._long_press_job: str | None = None
         self._pose_reset_job: str | None = None
+        self._spawn_time = time.perf_counter()
 
         self._anim_tick = 0
         self._walk_target_x: int | None = None
@@ -284,8 +288,23 @@ class MahoragaDesktopPet:
         self._win_start_x = self.x
         self._win_start_y = self.y
         self._dragging = False
+        self._long_press_fired = False
         self._walk_target_x = None
         self._swim_target = None
+        self._cancel_job("_long_press_job")
+        self._long_press_job = self.root.after(self.LONG_PRESS_MS, self._start_propeller_long_press)
+
+    def _start_propeller_long_press(self) -> None:
+        self._long_press_job = None
+        if self.dead or self._dragging:
+            return
+        self._long_press_fired = True
+        self._cancel_job("_single_click_job")
+        self._propeller_held = True
+        self._propeller_speed = max(self._propeller_speed, 240.0)
+        self._propeller_tier = 1
+        self.sound.play("prop_slow", loop=True)
+        self._say("法輪長按加速！螺旋槳模式！", duration=2.0, color="#FFE066")
 
     def _on_motion(self, event: tk.Event) -> None:
         if self.dead:
@@ -294,7 +313,12 @@ class MahoragaDesktopPet:
         dy = event.y_root - self._press_y
         if not self._dragging and math.hypot(dx, dy) >= self.DRAG_THRESHOLD_PX:
             self._dragging = True
+            self._cancel_job("_long_press_job")
             self._cancel_job("_single_click_job")
+            if self._propeller_held:
+                self._propeller_held = False
+                self._propeller_tier = 0
+                self.sound.stop()
             self.state = "idle"
         if self._dragging:
             self.x = max(self.vx - 20, min(self.vx + self.sw - self.win_w + 20, self._win_start_x + dx))
@@ -302,7 +326,14 @@ class MahoragaDesktopPet:
             self.root.geometry(f"+{self.x}+{self.y}")
 
     def _on_release(self, event: tk.Event) -> None:
+        self._cancel_job("_long_press_job")
         if self.dead:
+            return
+        if self._long_press_fired:
+            self._long_press_fired = False
+            self._propeller_held = False
+            self._propeller_tier = 0
+            self.sound.stop()
             return
         if self._dragging:
             self._dragging = False
@@ -364,7 +395,7 @@ class MahoragaDesktopPet:
         lbl = f"退魔之劍！瞄準{'五條悟' if t_name == 'gojo' else '宿儺'}！" if t_name else "退魔之劍・劍氣！"
         self._say(lbl, duration=1.2, color="#FFE066")
         self.sound.play("sword")
-        self.vfx.play_sword_wave(cx, cy, tx, ty)
+        self.vfx.play_sword_wave(cx, cy, tx, ty, scale=self.growth_scale)
         if t_name:
             self.root.after(240, lambda tn=t_name: self._on_hit_target(tn))
         self._schedule_pose_reset(680)
@@ -406,6 +437,12 @@ class MahoragaDesktopPet:
         self._last_arena_tick = now
         cx, cy = self._center_screen()
         self.arena.heartbeat(cx, cy)
+
+        # If summoned by Sukuna and Sukuna dies/is defeated or closes -> Mahoraga dies too!
+        if self.master == "sukuna":
+            if self.arena.poll_master_died() or (now - self._spawn_time > 3.0 and not self.arena.is_alive("sukuna")):
+                self.trigger_death("master_died")
+                return
 
         # Check if vaporized by a Domain Expansion or Middle-Click Ultimate!
         kill = self.arena.poll_mahoraga_kill()
@@ -525,7 +562,7 @@ class MahoragaDesktopPet:
                 self._swim_target = None
                 self._swim_target_name = None
                 self.state = "idle"
-                self.vfx.play_swim_burst(tx, ty)
+                self.vfx.play_swim_burst(tx, ty, scale=self.growth_scale)
                 if t_hit:
                     self._on_hit_target(t_hit)
                 self.trigger_sword_wave()
@@ -543,7 +580,7 @@ class MahoragaDesktopPet:
                 self.state = "swim_l" if dx < 0 else "swim_r"
                 self._swim_splash_tick += 1
                 if self._swim_splash_tick % 3 == 0:
-                    self.vfx.play_swim_burst(cx, cy)
+                    self.vfx.play_swim_burst(cx, cy, scale=self.growth_scale)
 
         # ---- 3. Autonomous Wandering across all monitors ----
         elif (

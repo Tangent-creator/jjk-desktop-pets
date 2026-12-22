@@ -186,9 +186,9 @@ class MahoragaVFXOverlay:
         self._add_effect({"start": time.perf_counter(), "duration": 2.25, "draw": draw})
 
     # ------------------------------------------------------------------
-    # 1. 單擊：退魔之劍・劍氣 (Golden Crescent Sword Wave)
+    # 1. 單擊：退魔之劍・劍氣 (Scales dynamically with Mahoraga's growth_scale!)
     # ------------------------------------------------------------------
-    def play_sword_wave(self, ox: int, oy: int, tx: int, ty: int) -> None:
+    def play_sword_wave(self, ox: int, oy: int, tx: int, ty: int, scale: float = 1.0) -> None:
         ox, oy = self._to_local(ox, oy)
         tx, ty = self._to_local(tx, ty)
         ang = math.atan2(ty - oy, tx - ox)
@@ -196,15 +196,16 @@ class MahoragaVFXOverlay:
         px, py = -dy, dx
         dist_total = max(240.0, math.hypot(tx - ox, ty - oy))
         speed = max(1650.0, dist_total / 0.30)
+        sc = max(0.8, scale)
 
         sparks = [
             {
-                "vx": random.uniform(-420, 420),
-                "vy": random.uniform(-420, 420),
-                "sz": random.choice([5, 7, 10]),
+                "vx": random.uniform(-420, 420) * min(2.2, sc),
+                "vy": random.uniform(-420, 420) * min(2.2, sc),
+                "sz": int(random.choice([5, 7, 10]) * min(2.5, sc)),
                 "col": random.choice(["#FFFFFF", "#FFE066", "#FFB800"]),
             }
-            for _ in range(26)
+            for _ in range(min(55, int(26 * sc)))
         ]
 
         def draw(t: float, eff: dict) -> None:
@@ -214,16 +215,18 @@ class MahoragaVFXOverlay:
                 cx = ox + dx * dist
                 cy = oy + dy * dist
                 fade = max(0.0, 1.0 - t / 0.45)
-                half = 135 * (0.7 + 0.5 * (t / 0.45))
+                half = 135 * sc * (0.7 + 0.5 * (t / 0.45))
+                tip_len = 58 * sc
+                aura_pad = 18 * sc
                 p1 = (cx - px * half, cy - py * half)
-                p2 = (cx + dx * 58, cy + dy * 58)
+                p2 = (cx + dx * tip_len, cy + dy * tip_len)
                 p3 = (cx + px * half, cy + py * half)
-                p4 = (cx + dx * 16, cy + dy * 16)
+                p4 = (cx + dx * (16 * sc), cy + dy * (16 * sc))
                 c.create_polygon(
-                    p1[0] - dx * 18, p1[1] - dy * 18,
-                    p2[0] + dx * 18, p2[1] + dy * 18,
-                    p3[0] - dx * 18, p3[1] - dy * 18,
-                    p4[0] - dx * 12, p4[1] - dy * 12,
+                    p1[0] - dx * aura_pad, p1[1] - dy * aura_pad,
+                    p2[0] + dx * aura_pad, p2[1] + dy * aura_pad,
+                    p3[0] - dx * aura_pad, p3[1] - dy * aura_pad,
+                    p4[0] - dx * (12 * sc), p4[1] - dy * (12 * sc),
                     fill="#FF9900" if fade > 0.35 else "#995C00",
                     outline="",
                 )
@@ -234,8 +237,8 @@ class MahoragaVFXOverlay:
                 it = t - impact_t
                 ifade = max(0.0, 1.0 - it / 0.38)
                 if it < 0.14:
-                    r = 45 + it * 900
-                    c.create_oval(tx - r, ty - r, tx + r, ty + r, outline="#FFD23F", width=6)
+                    r = (45 + it * 900) * min(2.4, sc)
+                    c.create_oval(tx - r, ty - r, tx + r, ty + r, outline="#FFD23F", width=max(4, int(6 * sc)))
                 for sp in sparks:
                     sx = tx + sp["vx"] * it
                     sy = ty + sp["vy"] * it
@@ -245,27 +248,30 @@ class MahoragaVFXOverlay:
         self._add_effect({"start": time.perf_counter(), "duration": 0.68, "draw": draw})
 
     # ------------------------------------------------------------------
-    # 2. 雙擊：澀谷蝶泳衝鋒氣浪＋碎石衝擊特效 (Shibuya Butterfly-Stroke Smash!)
+    # 2. 雙擊：澀谷蝶泳衝鋒氣浪＋碎石衝擊特效 (Scales with Mahoraga's growth_scale!)
     # ------------------------------------------------------------------
-    def play_swim_burst(self, x: int, y: int) -> None:
+    def play_swim_burst(self, x: int, y: int, scale: float = 1.0) -> None:
         lx, ly = self._to_local(x, y)
+        sc = max(0.8, scale)
         debris = [
             {
-                "vx": random.uniform(-340, 340),
-                "vy": random.uniform(-320, 80),
-                "sz": random.choice([6, 9, 13, 16]),
+                "vx": random.uniform(-340, 340) * min(2.2, sc),
+                "vy": random.uniform(-320, 80) * min(2.2, sc),
+                "sz": int(random.choice([6, 9, 13, 16]) * min(2.4, sc)),
                 "col": random.choice(["#FFFFFF", "#D9E6F2", "#4A4E59", "#24272E", "#FFE066"]),
             }
-            for _ in range(24)
+            for _ in range(min(48, int(24 * sc)))
         ]
 
         def draw(t: float, eff: dict) -> None:
             c = self.canvas
             fade = max(0.0, 1.0 - t / 0.45)
-            # Sonic air-burst ring!
             if t < 0.22:
-                r = 35 + t * 540
-                c.create_oval(lx - r, ly - r * 0.65, lx + r, ly + r * 0.65, outline="#E6F7FF", width=max(2, int(8 * (1 - t / 0.22))))
+                r = (35 + t * 540) * min(2.4, sc)
+                c.create_oval(
+                    lx - r, ly - r * 0.65, lx + r, ly + r * 0.65,
+                    outline="#E6F7FF", width=max(2, int(8 * sc * (1 - t / 0.22))),
+                )
             for b in debris:
                 bx = lx + b["vx"] * t
                 by = ly + b["vy"] * t + 420 * t * t

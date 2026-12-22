@@ -98,6 +98,7 @@ class ArenaLink:
         self._seen_slash_id: str = ""
         self._seen_maho_kill_id: str = ""
         self._seen_erase_id: str = ""
+        self._seen_master_died_id: str = ""
 
     def heartbeat(self, x: int, y: int) -> dict | None:
         """Update own position. For Sukuna/Gojo, returns opponent info if alive."""
@@ -342,6 +343,32 @@ class ArenaLink:
             "ts": now,
         }
         _write_state(data)
+
+    def send_master_died(self) -> None:
+        """Broadcast that Sukuna (Mahoraga's summoner) was defeated or exited -> summoned Mahoraga dies too!"""
+        now = time.time()
+        data = _read_state()
+        data["master_died"] = {
+            "id": f"md_{self.name}_{int(now * 1000)}",
+            "master": self.name,
+            "ts": now,
+        }
+        _write_state(data)
+
+    def poll_master_died(self) -> bool:
+        """For summoned Mahoraga: return True if its summoner just died/was defeated."""
+        if not self.master:
+            return False
+        now = time.time()
+        data = _read_state()
+        ev = data.get("master_died")
+        if not isinstance(ev, dict) or ev.get("master") != self.master:
+            return False
+        mid = str(ev.get("id", ""))
+        if not mid or mid == self._seen_master_died_id:
+            return False
+        self._seen_master_died_id = mid
+        return (now - float(ev.get("ts", 0.0))) < 4.0
 
     def send_erase_kill(self, target: str) -> None:
         """300%+ Giant Mahoraga attack completely erases the hit character from the desktop!"""

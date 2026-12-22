@@ -142,6 +142,7 @@ class SukunaDesktopPet:
         self._animate()
 
     def _quit(self) -> None:
+        self.arena.send_master_died()
         self.arena.cleanup()
         self.root.destroy()
 
@@ -477,6 +478,7 @@ class SukunaDesktopPet:
             if shatter:
                 self._blob_until = time.perf_counter() + 5.0
                 self.state = "blob"
+                self.arena.send_master_died()
                 self._say("咕嚕…變成宿坨了！(快點我吐手指)", duration=4.8, color="#FF4A6B")
             # Start safety failsafe only after release (so user can hold as long as they want!)
             self._cancel_job("_busy_failsafe_job")
@@ -577,6 +579,7 @@ class SukunaDesktopPet:
         if self.arena.poll_ultimate_defeat():
             self._blob_until = time.perf_counter() + 5.0
             self.state = "blob"
+            self.arena.send_master_died()
             self._say("咕嚕…被茈炸成宿坨了！(快點我吐手指)", duration=4.8, color="#FF4A6B")
             return
 
