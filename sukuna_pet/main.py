@@ -402,6 +402,7 @@ class SukunaDesktopPet:
             self._say("找不到魔虛羅檔案！", duration=1.8, color="#FF2E52")
             return
 
+        self.busy = True
         self.state = "summon"
         self._walk_target_x = None
         self._say("布瑠部由良由良…八握劍 異戒神將 魔虛羅！", duration=3.4, color="#FFD23F")
@@ -423,9 +424,16 @@ class SukunaDesktopPet:
             except Exception:
                 pass
 
+        def _finish_summon() -> None:
+            self._busy_failsafe_job = None
+            self.busy = False
+            if not self._is_defeated():
+                self.state = "idle"
+
         self.root.after(120, _spawn)
-        # Hold Sukuna's stacked-fist summoning pose until Mahoraga's full 3.35s entrance animation completes!
-        self._schedule_pose_reset(3550)
+        # Lock all Sukuna skills and hold stacked-fist pose until Mahoraga's full entrance finishes!
+        self._cancel_job("_busy_failsafe_job")
+        self._busy_failsafe_job = self.root.after(3550, _finish_summon)
 
     def trigger_world_slash(self) -> None:
         if self.busy or time.perf_counter() < self._blob_until:
