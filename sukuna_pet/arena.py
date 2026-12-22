@@ -399,31 +399,58 @@ class ArenaLink:
         return str(opp["id"]), int(opp["x"]), int(opp["y"])
 
     def start_domain_clash(self, clash_duration: float = 4.6) -> dict | None:
-        """Start a targeted domain clash against the closest alive rival instance."""
+        """Start a global domain clash forcing ALL other alive Gojo & Sukuna instances to expand too.
+
+        Win rate when both factions are present: Sukuna 60%, Gojo 40%.
+        """
         now = time.time()
         data = _read_state()
+        instances = self._get_instances(data)
+
+        participants: list[dict] = []
+        others: list[dict] = []
+        has_gojo = self.name == "gojo"
+        has_sukuna = self.name == "sukuna"
+
         my_pos = self._my_pos(data)
-        opp = self._find_closest_instance(data, now, kinds=(self.other,), my_pos=my_pos, max_age=3.5)
-        if opp is None:
+        if my_pos is not None:
+            participants.append({"id": self.id, "kind": self.name, "x": my_pos[0], "y": my_pos[1]})
+
+        for inst_id, info in instances.items():
+            if not isinstance(info, dict):
+                continue
+            kind = str(info.get("kind", ""))
+            if kind not in ("gojo", "sukuna"):
+                continue
+            if (now - float(info.get("ts", 0.0))) >= 3.5:
+                continue
+            if inst_id == self.id:
+                continue
+            others.append(info)
+            participants.append(info)
+            if kind == "gojo":
+                has_gojo = True
+            elif kind == "sukuna":
+                has_sukuna = True
+
+        if not others:
             return None
 
-        opp_id = str(opp["id"])
-        opp_x, opp_y = int(opp["x"]), int(opp["y"])
-        if my_pos is not None:
-            mid_x = (my_pos[0] + opp_x) // 2
-            mid_y = (my_pos[1] + opp_y) // 2
-        else:
-            mid_x, mid_y = opp_x, opp_y
+        mid_x = int(sum(int(p["x"]) for p in participants) / len(participants))
+        mid_y = int(sum(int(p["y"]) for p in participants) / len(participants))
 
-        winner = "gojo" if random.random() < 0.40 else "sukuna"
+        if has_gojo and has_sukuna:
+            winner = "gojo" if random.random() < 0.40 else "sukuna"
+        else:
+            winner = self.name
+
         clash = self._append_event(
             data,
             "domain_clash",
-            target_id=opp_id,
+            target_id=None,
             extra={
                 "initiator": self.name,
                 "initiator_id": self.id,
-                "opponent_id": opp_id,
                 "winner": winner,
                 "mid_x": mid_x,
                 "mid_y": mid_y,
@@ -437,7 +464,9 @@ class ArenaLink:
         return clash
 
     def poll_domain_clash(self) -> dict | None:
-        """Return a new domain_clash event ONLY if addressed to this instance and created after spawn."""
+        """Return a new domain_clash event for ANY other alive Gojo/Sukuna instance."""
+        if self.name not in ("gojo", "sukuna"):
+            return None
         now = time.time()
         data = _read_state()
         events = data.get("events")
@@ -450,7 +479,7 @@ class ArenaLink:
             eid = str(ev.get("id", ""))
             if not eid or eid in self._seen_event_ids:
                 continue
-            if ev.get("opponent_id") != self.id:
+            if ev.get("by") == self.id or ev.get("initiator_id") == self.id:
                 continue
             self._remember_event(eid)
             ev_ts = float(ev.get("ts", 0.0))

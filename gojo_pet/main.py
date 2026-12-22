@@ -552,6 +552,12 @@ class GojoDesktopPet:
                 lbl = "「解」" if slash_skill == "dismantle" else ("「捌」" if slash_skill == "cleave" else "退魔之劍")
                 self._say(f"唔…被{lbl}劃傷了！", duration=1.8, color="#FF2247")
 
+        # Counter-expand Unlimited Void whenever ANY other Gojo or Sukuna opens a Domain!
+        clash = self.arena.poll_domain_clash()
+        if clash is not None and not self.busy and not self._is_defeated():
+            self.trigger_void(hold_mode=False, clash=clash)
+            return
+
         if not info:
             return
 
@@ -562,12 +568,6 @@ class GojoDesktopPet:
         # Guaranteed defeat if Sukuna hit us with World-Cutting Slash (bypasses Infinity!)
         if self.arena.poll_ultimate_defeat():
             self._enter_defeat_form()
-            return
-
-        # Counter-expand Unlimited Void if Sukuna opened his Domain!
-        clash = self.arena.poll_domain_clash()
-        if clash is not None and not self.busy and not self._is_defeated():
-            self.trigger_void(hold_mode=False, clash=clash)
             return
 
         if not self.busy and not self._is_defeated() and not self._dragging and not self._charging:

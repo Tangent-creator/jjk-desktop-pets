@@ -626,6 +626,12 @@ class SukunaDesktopPet:
             self.root.after(950, self._quit)
             return
 
+        # Counter-expand Malevolent Shrine whenever ANY other Gojo or Sukuna opens a Domain!
+        clash = self.arena.poll_domain_clash()
+        if clash is not None and not self.busy and not self._is_defeated():
+            self.trigger_domain(hold_mode=False, clash=clash)
+            return
+
         if not info:
             return
 
@@ -662,12 +668,6 @@ class SukunaDesktopPet:
                 self._walk_target_x = None
                 if not self.busy:
                     self._say("嘖…「赫」的斥力！", duration=1.4, color="#FF3355")
-
-        # Counter-expand Malevolent Shrine if Gojo opened Unlimited Void!
-        clash = self.arena.poll_domain_clash()
-        if clash is not None and not self.busy and not self._is_defeated():
-            self.trigger_domain(hold_mode=False, clash=clash)
-            return
 
         if not self.busy and not self._is_defeated() and not self._dragging and not self._charging:
             claimed = self.arena.try_claim_attack_turn(cooldown_sec=9.0)
