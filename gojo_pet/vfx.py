@@ -493,6 +493,44 @@ class GojoVFXOverlay:
 
         self._add_effect({"start": time.perf_counter(), "duration": duration, "draw": draw})
 
+    def play_teleport(self, old_x: int, old_y: int, new_x: int, new_y: int) -> None:
+        """Limitless spatial-compression teleportation rings at departure and arrival across any monitor."""
+        x1, y1 = self._to_local(old_x, old_y)
+        x2, y2 = self._to_local(new_x, new_y)
+        sparks = [
+            {
+                "ang": random.uniform(0, math.tau),
+                "spd": random.uniform(110, 320),
+                "sz": random.choice([4, 6, 8]),
+                "col": random.choice(["#FFFFFF", "#5CEEFF", "#0088FF"]),
+            }
+            for _ in range(18)
+        ]
+
+        def draw(t: float, eff: dict) -> None:
+            c = self.canvas
+            p = t / 0.42
+            fade = max(0.0, 1.0 - p)
+            # Contracting blue spatial-fold ring at departure point
+            if t < 0.28:
+                r1 = max(4, int(85 * (1.0 - t / 0.28)))
+                c.create_oval(x1 - r1, y1 - r1, x1 + r1, y1 + r1, outline="#33E6FF", width=max(2, int(7 * (1.0 - t / 0.28))))
+            # Brief spatial warp flash line connecting old -> new
+            if t < 0.14:
+                c.create_line(x1, y1, x2, y2, fill="#5CEEFF", width=3, dash=(12, 10))
+            # Expanding crisp arrival ring + pixel sparkles at destination
+            r2 = int(18 + p * 92)
+            c.create_oval(x2 - r2, y2 - r2, x2 + r2, y2 + r2, outline="#5CEEFF", width=max(2, int(6 * fade)))
+            if t < 0.22:
+                c.create_oval(x2 - r2 // 2, y2 - r2 // 2, x2 + r2 // 2, y2 + r2 // 2, outline="#FFFFFF", width=3)
+            for sp in sparks:
+                sx = x2 + math.cos(sp["ang"]) * sp["spd"] * t
+                sy = y2 + math.sin(sp["ang"]) * sp["spd"] * t
+                sz = max(2, int(sp["sz"] * fade))
+                c.create_rectangle(sx - sz, sy - sz, sx + sz, sy + sz, fill=sp["col"], outline="")
+
+        self._add_effect({"start": time.perf_counter(), "duration": 0.42, "draw": draw})
+
     # ------------------------------------------------------------------
     # 4. 長按：純領域展開「無量空處」(Holdable! Clean dissolve or clash result)
     # ------------------------------------------------------------------

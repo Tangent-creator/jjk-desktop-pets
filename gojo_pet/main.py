@@ -89,6 +89,7 @@ class GojoDesktopPet:
         self.state = "idle"  # idle, walk, charge, blue, red, void, purple
         self.busy = False
         self.wander_var = tk.BooleanVar(value=True)
+        self.teleport_var = tk.BooleanVar(value=True)
         self.sound_var = tk.BooleanVar(value=True)
         self.battle_var = tk.BooleanVar(value=True)
 
@@ -117,6 +118,7 @@ class GojoDesktopPet:
         self._anim_tick = 0
         self._walk_target_x: int | None = None
         self._next_wander = time.perf_counter() + random.uniform(4.0, 9.0)
+        self._next_teleport = time.perf_counter() + random.uniform(10.0, 17.0)
         self._last_arena_tick = 0.0
 
         self.canvas.bind("<ButtonPress-1>", self._on_press)
@@ -167,6 +169,7 @@ class GojoDesktopPet:
         self.menu.add_command(label="YouTube 播放「雨愛 DJ版」", command=open_yuai_dj_youtube)
         self.menu.add_separator()
         self.menu.add_checkbutton(label="自由散步模式", variable=self.wander_var)
+        self.menu.add_checkbutton(label="被動：無下限隨機瞬移", variable=self.teleport_var)
         self.menu.add_checkbutton(label="開啟音效", variable=self.sound_var, command=self._toggle_sound)
         self.menu.add_command(label="去 MyInstants 下載五條悟原聲", command=self._open_soundboard_web)
         self.menu.add_command(label="開啟原聲資料夾 (放入 wav/mp3)", command=self._open_custom_sfx_dir)
@@ -550,10 +553,39 @@ class GojoDesktopPet:
                 else:
                     self.trigger_red(target=target, quote=random.choice(["你才是挑戰者！「赫」！", "宿儺！接招「赫」！"]))
 
+    def _trigger_passive_teleport(self) -> None:
+        """Passive Limitless Teleport: warp to a random point anywhere across all monitors."""
+        old_cx, old_cy = self._center_screen()
+        margin_x = 60
+        margin_y = 60
+        nx = random.randint(self.vx + margin_x, max(self.vx + margin_x + 10, self.vx + self.sw - self.win_w - margin_x))
+        ny = random.randint(self.vy + margin_y, max(self.vy + margin_y + 10, self.vy + self.sh - self.win_h - margin_y))
+        self._walk_target_x = None
+        self.state = "idle"
+        self.x, self.y = nx, ny
+        self.root.geometry(f"+{self.x}+{self.y}")
+        new_cx = self.x + self.win_w // 2
+        new_cy = self.y + self.pad_top + self.sprite_h // 2
+        self.vfx.play_teleport(old_cx, old_cy, new_cx, new_cy)
+        self._say(random.choice(["瞬移～", "空間壓縮！", "我在這裡喔～"]), duration=1.5, color="#5CEEFF")
+
     def _animate(self) -> None:
         now = time.perf_counter()
         self._anim_tick += 1
         self._tick_arena(now)
+
+        # Passive Limitless Random Teleportation across all monitors (including secondary screens!)
+        if (
+            self.teleport_var.get()
+            and not self.busy
+            and not self._is_defeated()
+            and not self._dragging
+            and not self._charging
+            and self.state in ("idle", "walk")
+            and now >= self._next_teleport
+        ):
+            self._next_teleport = now + random.uniform(10.0, 18.0)
+            self._trigger_passive_teleport()
 
         if (
             self.wander_var.get()
