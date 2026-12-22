@@ -77,6 +77,8 @@ user32.TrackPopupMenu.argtypes = [wintypes.HMENU, wintypes.UINT, ctypes.c_int, c
 user32.TrackPopupMenu.restype = wintypes.BOOL
 user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 user32.DestroyMenu.argtypes = [wintypes.HMENU]
+user32.RegisterWindowMessageW.argtypes = [wintypes.LPCWSTR]
+user32.RegisterWindowMessageW.restype = wintypes.UINT
 kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 kernel32.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
@@ -165,6 +167,7 @@ def main() -> None:
 
     hinstance = kernel32.GetModuleHandleW(None)
     class_name = "JJKDesktopPetsTrayWindow"
+    wm_taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
     nid = NOTIFYICONDATAW()
 
     def _show_context_menu(hwnd: wintypes.HWND) -> None:
@@ -211,6 +214,9 @@ def main() -> None:
             elif ev == WM_RBUTTONUP:
                 _show_context_menu(hwnd)
                 return 0
+        elif msg == wm_taskbar_created and wm_taskbar_created != 0:
+            shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
+            return 0
         elif msg == WM_DESTROY:
             shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
             user32.PostQuitMessage(0)
