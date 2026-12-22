@@ -44,8 +44,7 @@ class MahoragaDesktopPet:
     DOUBLE_CLICK_MS = 260
     DRAG_THRESHOLD_PX = 7
     WHEEL_INTERVAL_SEC = 6.7
-    GROWTH_RATE = 1.067  # +6.7% per wheel turn!
-    MAX_SCALE = 2.60
+    GROWTH_RATE = 1.067  # +6.7% per wheel turn, NO UPPER LIMIT!
 
     def __init__(self, master: str | None = None, spawn_x: int | None = None, spawn_y: int | None = None) -> None:
         _enable_dpi_awareness()
@@ -179,18 +178,19 @@ class MahoragaDesktopPet:
         self.canvas.configure(width=self.win_w, height=self.win_h)
 
         if old_bottom is not None and old_cx is not None:
-            # Keep feet planted on the ground as Mahoraga grows larger!
-            self.x = max(self.vx, min(self.vx + self.sw - self.win_w, old_cx - self.win_w // 2))
-            self.y = max(self.vy, min(self.vy + self.sh - self.win_h, old_bottom - self.win_h))
+            # Keep feet planted on the ground as Mahoraga grows infinitely larger!
+            max_x = max(self.vx, self.vx + self.sw - self.win_w)
+            max_y = max(self.vy, self.vy + self.sh - self.win_h)
+            self.x = max(self.vx - max(0, self.win_w - self.sw), min(max_x, old_cx - self.win_w // 2))
+            self.y = max(self.vy - max(0, self.win_h - self.sh), min(max_y, old_bottom - self.win_h))
             self.root.geometry(f"{self.win_w}x{self.win_h}+{self.x}+{self.y}")
 
     def _grow_adaptation(self) -> None:
-        """Each Dharma Wheel turn increases Mahoraga's size by +6.7%!"""
+        """Each Dharma Wheel turn increases Mahoraga's size by +6.7% with NO upper limit!"""
         self.adapt_count += 1
-        if self.growth_scale < self.MAX_SCALE:
-            self.growth_scale = min(self.MAX_SCALE, self.growth_scale * self.GROWTH_RATE)
-            new_px = int(self.base_size * self.growth_scale)
-            self._rebuild_sprites(new_px)
+        self.growth_scale *= self.GROWTH_RATE
+        new_px = int(self.base_size * self.growth_scale)
+        self._rebuild_sprites(new_px)
 
     def _build_menu(self) -> None:
         self.menu = tk.Menu(self.root, tearoff=0)
