@@ -78,7 +78,7 @@ class GojoDesktopPet:
         self._rebuild_sprites(self.pet_size)
 
         # Place on bottom-left of primary monitor so Gojo faces off against Sukuna!
-        self.x = 80
+        self.x = 80 + random.randint(0, 140)
         self.y = int(self.ph - self.win_h - 60)
         self.root.geometry(f"{self.win_w}x{self.win_h}+{self.x}+{self.y}")
 
@@ -346,7 +346,12 @@ class GojoDesktopPet:
 
         self._pose_reset_job = self.root.after(delay_ms, _reset)
 
-    def trigger_blue(self, target: tuple[int, int] | None = None, quote: str = "術式順轉「蒼」") -> None:
+    def trigger_blue(
+        self,
+        target: tuple[int, int] | None = None,
+        target_id: str | None = None,
+        quote: str = "術式順轉「蒼」",
+    ) -> None:
         if self.busy or self._is_defeated():
             return
         self.state = "blue"
@@ -354,15 +359,25 @@ class GojoDesktopPet:
         self.sound.play("blue")
         cx, cy = self._center_screen()
         if target is None:
-            target = self.arena.get_opponent_pos()
-        tx, ty = target if target else self._random_target(180, 160)
+            opp = self.arena.get_opponent_target(cx, cy)
+            if opp:
+                target_id, tx, ty = opp
+            else:
+                tx, ty = self._random_target(180, 160)
+        else:
+            tx, ty = target
         self.vfx.play_blue(cx, cy, tx, ty)
-        if self.arena.get_opponent_pos() is not None or self.arena.is_mahoraga_alive():
+        if target_id is not None or self.arena.is_mahoraga_alive():
             # Pull Sukuna & Mahoraga a short distance toward Gojo!
-            self.root.after(240, lambda: self.arena.send_force("pull", cx, cy))
+            self.root.after(240, lambda tid=target_id: self.arena.send_force("pull", cx, cy, target_id=tid))
         self._schedule_pose_reset(900)
 
-    def trigger_red(self, target: tuple[int, int] | None = None, quote: str = "術式反轉「赫」") -> None:
+    def trigger_red(
+        self,
+        target: tuple[int, int] | None = None,
+        target_id: str | None = None,
+        quote: str = "術式反轉「赫」",
+    ) -> None:
         if self.busy or self._is_defeated():
             return
         self.state = "red"
@@ -370,12 +385,17 @@ class GojoDesktopPet:
         self.sound.play("red")
         cx, cy = self._center_screen()
         if target is None:
-            target = self.arena.get_opponent_pos()
-        tx, ty = target if target else self._random_target(200, 180)
+            opp = self.arena.get_opponent_target(cx, cy)
+            if opp:
+                target_id, tx, ty = opp
+            else:
+                tx, ty = self._random_target(200, 180)
+        else:
+            tx, ty = target
         self.vfx.play_red(cx, cy, tx, ty)
-        if self.arena.get_opponent_pos() is not None or self.arena.is_mahoraga_alive():
+        if target_id is not None or self.arena.is_mahoraga_alive():
             # Knock Sukuna & Mahoraga back a short distance away from Gojo!
-            self.root.after(220, lambda: self.arena.send_force("push", cx, cy))
+            self.root.after(220, lambda tid=target_id: self.arena.send_force("push", cx, cy, target_id=tid))
         self._schedule_pose_reset(950)
 
     def trigger_hollow_purple(self) -> None:
@@ -387,8 +407,8 @@ class GojoDesktopPet:
         self._say("九綱…", duration=0.8, color="#5CEEFF")
         self.sound.play("purple")
         cx, cy = self._center_screen()
-        opp = self.arena.get_opponent_pos()
-        tx, ty = opp if opp else (None, None)
+        opp = self.arena.get_opponent_target(cx, cy)
+        target_id, tx, ty = opp if opp else (None, None, None)
 
         self._cancel_job("_busy_failsafe_job")
 
@@ -411,8 +431,8 @@ class GojoDesktopPet:
                 self._say("『表裡之間』", duration=0.8, color="#FFFFFF")
             elif phase == "purple_boom":
                 self._say("虛式・「茈」！！", duration=2.2, color="#E6B8FF")
-                if self.arena.get_opponent_pos() is not None:
-                    self.arena.send_ultimate_defeat()
+                if target_id is not None:
+                    self.arena.send_ultimate_defeat(target_id=target_id)
                 if self.arena.is_mahoraga_alive():
                     self.arena.send_mahoraga_kill("hollow_purple")
 
@@ -551,12 +571,21 @@ class GojoDesktopPet:
             return
 
         if not self.busy and not self._is_defeated() and not self._dragging and not self._charging:
-            target = self.arena.try_claim_attack_turn(cooldown_sec=9.0)
-            if target is not None:
+            claimed = self.arena.try_claim_attack_turn(cooldown_sec=9.0)
+            if claimed is not None:
+                target_id, tx, ty = claimed
                 if random.random() < 0.55:
-                    self.trigger_blue(target=target, quote=random.choice(["宿儺！吃我一記「蒼」！", "會贏喔！「蒼」！"]))
+                    self.trigger_blue(
+                        target=(tx, ty),
+                        target_id=target_id,
+                        quote=random.choice(["宿儺！吃我一記「蒼」！", "會贏喔！「蒼」！"]),
+                    )
                 else:
-                    self.trigger_red(target=target, quote=random.choice(["你才是挑戰者！「赫」！", "宿儺！接招「赫」！"]))
+                    self.trigger_red(
+                        target=(tx, ty),
+                        target_id=target_id,
+                        quote=random.choice(["你才是挑戰者！「赫」！", "宿儺！接招「赫」！"]),
+                    )
 
     def trigger_honored_one(self) -> None:
         """Idle emote: 天上天下，唯我獨尊 (levitating with divine golden halo)."""

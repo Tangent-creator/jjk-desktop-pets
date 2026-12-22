@@ -972,3 +972,32 @@ class VFXOverlay:
                 c.create_text(fx, fy - 42, text="宿儺的手指 +1", font=("Microsoft JhengHei UI", 11, "bold"), fill="#FF4A6B")
 
         self._add_effect({"start": time.perf_counter(), "duration": 1.45, "draw": draw})
+
+    def play_emote_aura(self, get_pos: Callable[[], tuple[int, int]], duration: float = 3.2) -> None:
+        """Menacing dark-crimson cursed aura wisps for Sukuna's 「狂笑」 & 「認清你的位置，蠢貨」."""
+        wisps = [
+            {
+                "x_off": random.uniform(-110, 110),
+                "spd": random.uniform(55, 145),
+                "sz": random.choice([5, 8, 11]),
+                "col": random.choice(["#FF1E42", "#990B24", "#2B040C", "#FF7088"]),
+                "phase": random.uniform(0, 1.0),
+            }
+            for _ in range(28)
+        ]
+
+        def draw(t: float, eff: dict) -> None:
+            c = self.canvas
+            gx, gy = self._to_local(*get_pos())
+            fade = min(1.0, t / 0.30) * max(0.0, 1.0 - max(0.0, t - (duration - 0.45)) / 0.45)
+            if fade > 0.08:
+                r1 = int(92 + math.sin(t * 9.0) * 10)
+                c.create_oval(gx - r1, gy - r1, gx + r1, gy + r1, outline="#C90E30", width=max(2, int(6 * fade)), dash=(10, 8))
+                for w in wisps:
+                    cyc = (t * 0.55 + w["phase"]) % 1.0
+                    wx = gx + w["x_off"]
+                    wy = gy + 88 - cyc * 205
+                    sz = max(2, int(w["sz"] * fade))
+                    c.create_rectangle(wx - sz // 2, wy - sz // 2, wx + sz // 2, wy + sz // 2, fill=w["col"], outline="")
+
+        self._add_effect({"start": time.perf_counter(), "duration": duration, "draw": draw})

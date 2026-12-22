@@ -1,8 +1,13 @@
-"""Cross-pet arena coordinator for Sukuna, Gojo Satoru & Mahoraga + auto YouTube 「雨愛 DJ版」."""
+"""Cross-pet arena coordinator for Sukuna, Gojo Satoru & Mahoraga + auto YouTube 「雨愛 DJ版」.
+
+Supports unlimited independent instances of Sukuna and Gojo (each tracked by unique instance ID
+and targeted events so instances never share damage), while Mahoraga remains strictly singleton.
+"""
 
 from __future__ import annotations
 
 import ctypes
+import itertools
 import json
 import math
 import os
@@ -17,6 +22,12 @@ import webbrowser
 
 ARENA_FILE = os.path.join(tempfile.gettempdir(), "jjk_pet_arena.json")
 YUAI_QUERY = "雨愛 DJ版"
+
+_EVENT_SEQ = itertools.count(1)
+_STALE_INSTANCE_SEC = 6.0
+_STALE_EVENT_SEC = 6.0
+_MAX_EVENTS = 40
+_MAHO_FORCE_RANGE = 550.0
 
 
 def get_virtual_screen(root) -> tuple[int, int, int, int]:
@@ -81,9 +92,34 @@ def _read_state() -> dict:
     return dict(_LAST_GOOD_STATE)
 
 
+def _prune_state(data: dict, now: float | None = None) -> dict:
+    """Ensure instances/events structures exist and prune stale entries."""
+    ts_now = time.time() if now is None else now
+
+    raw_instances = data.get("instances")
+    instances: dict[str, dict] = {}
+    if isinstance(raw_instances, dict):
+        for inst_id, info in raw_instances.items():
+            if isinstance(info, dict) and (ts_now - float(info.get("ts", 0.0))) <= _STALE_INSTANCE_SEC:
+                instances[str(inst_id)] = info
+    data["instances"] = instances
+
+    raw_events = data.get("events")
+    events: list[dict] = []
+    if isinstance(raw_events, list):
+        for ev in raw_events:
+            if isinstance(ev, dict) and (ts_now - float(ev.get("ts", 0.0))) < _STALE_EVENT_SEC:
+                events.append(ev)
+    if len(events) > _MAX_EVENTS:
+        events = events[-_MAX_EVENTS:]
+    data["events"] = events
+    return data
+
+
 def _write_state(data: dict) -> None:
     try:
-        tmp = f"{ARENA_FILE}.{os.getpid()}.tmp"
+        _prune_state(data)
+        tmp = f"{ARENA_FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(data, f)
         os.replace(tmp, ARENA_FILE)
@@ -92,42 +128,140 @@ def _write_state(data: dict) -> None:
 
 
 class ArenaLink:
-    """Tracks live positions of Sukuna, Gojo & Mahoraga and coordinates skills, clashes & kills."""
+    """Tracks live instances of Sukuna, Gojo & Mahoraga and coordinates targeted skills, clashes & kills."""
 
-    def __init__(self, pet_name: str, master: str | None = None) -> None:
+    def __init__(
+        self,
+        pet_name: str,
+        master: str | None = None,
+        instance_id: str | None = None,
+    ) -> None:
         self.name = pet_name  # "sukuna", "gojo", or "mahoraga"
-        self.master = master  # "sukuna" if Mahoraga was summoned by Sukuna
-        self.other = "gojo" if pet_name == "sukuna" else "sukuna"
         self.pid = os.getpid()
+        self.id = instance_id or f"{pet_name}_{self.pid}"
+        self.master_id = master  # optional instance_id of the Sukuna that summoned Mahoraga
+        self.master = master  # backward-compatible alias
+        self.other = "gojo" if pet_name == "sukuna" else "sukuna"
         self.created_at = time.time()
         self.coexisting = False
         self.battle_enabled = True
-        self._seen_clash_id: str = ""
-        self._seen_hit_id: str = ""
-        self._seen_force_id: str = ""
-        self._seen_slash_id: str = ""
-        self._seen_maho_kill_id: str = ""
-        self._seen_erase_id: str = ""
-        self._seen_master_died_id: str = ""
+        self._last_x: int | None = None
+        self._last_y: int | None = None
+        self._seen_event_ids: set[str] = set()
+
+    def _next_event_id(self, ev_type: str, now: float) -> str:
+        seq = next(_EVENT_SEQ)
+        return f"{ev_type}_{self.id}_{int(now * 1000)}_{seq}_{random.randint(100, 999)}"
+
+    def _append_event(
+        self,
+        data: dict,
+        ev_type: str,
+        target_id: str | None = None,
+        extra: dict | None = None,
+        now: float | None = None,
+    ) -> dict:
+        ts_now = time.time() if now is None else now
+        _prune_state(data, ts_now)
+        ev: dict[str, object] = {
+            "id": self._next_event_id(ev_type, ts_now),
+            "type": ev_type,
+            "by": self.id,
+            "by_kind": self.name,
+            "target_id": target_id,
+            "ts": ts_now,
+        }
+        if extra:
+            ev.update(extra)
+        data["events"].append(ev)
+        if len(data["events"]) > _MAX_EVENTS:
+            data["events"] = data["events"][-_MAX_EVENTS:]
+        return ev
+
+    def _get_instances(self, data: dict) -> dict[str, dict]:
+        raw = data.get("instances")
+        return raw if isinstance(raw, dict) else {}
+
+    def _my_pos(self, data: dict, my_x: int | None = None, my_y: int | None = None) -> tuple[int, int] | None:
+        if my_x is not None and my_y is not None:
+            return int(my_x), int(my_y)
+        if self._last_x is not None and self._last_y is not None:
+            return self._last_x, self._last_y
+        me = self._get_instances(data).get(self.id)
+        if isinstance(me, dict) and "x" in me and "y" in me:
+            return int(me["x"]), int(me["y"])
+        return None
+
+    def _find_closest_instance(
+        self,
+        data: dict,
+        now: float,
+        kinds: tuple[str, ...],
+        my_pos: tuple[int, int] | None = None,
+        max_age: float = 3.5,
+        ignore_id: str | None = None,
+        ignore_kind: str | None = None,
+        exclude_own_mahoraga: bool = False,
+    ) -> dict | None:
+        instances = self._get_instances(data)
+        best_dist: float | None = None
+        best_inst: dict | None = None
+
+        for inst_id, info in instances.items():
+            if not isinstance(info, dict):
+                continue
+            if inst_id == self.id or inst_id == ignore_id:
+                continue
+            kind = str(info.get("kind", ""))
+            if kind not in kinds or kind == ignore_kind:
+                continue
+            if (now - float(info.get("ts", 0.0))) >= max_age:
+                continue
+            if exclude_own_mahoraga and kind == "mahoraga":
+                m_id = info.get("master_id")
+                if m_id is not None and (m_id == self.id or m_id == self.name):
+                    continue
+
+            if my_pos is None:
+                return info
+            d = math.hypot(int(info["x"]) - my_pos[0], int(info["y"]) - my_pos[1])
+            if best_dist is None or d < best_dist:
+                best_dist = d
+                best_inst = info
+
+        return best_inst
+
+    def _remember_event(self, ev_id: str) -> None:
+        self._seen_event_ids.add(ev_id)
+        if len(self._seen_event_ids) > 256:
+            # Keep memory bounded; old events are already pruned at 6.0s
+            self._seen_event_ids = set(list(self._seen_event_ids)[-128:])
 
     def heartbeat(self, x: int, y: int) -> dict | None:
-        """Update own position. For Sukuna/Gojo, returns opponent info if alive."""
+        """Update own instance position. For Sukuna/Gojo, returns closest rival info if alive."""
         now = time.time()
+        ix, iy = int(x), int(y)
+        self._last_x = ix
+        self._last_y = iy
+
         data = _read_state()
-        entry: dict[str, object] = {"x": int(x), "y": int(y), "ts": now, "pid": self.pid}
-        if self.master:
-            entry["master"] = self.master
-        data[self.name] = entry
+        _prune_state(data, now)
+        data["instances"][self.id] = {
+            "id": self.id,
+            "kind": self.name,
+            "x": ix,
+            "y": iy,
+            "ts": now,
+            "pid": self.pid,
+            "master_id": self.master_id,
+        }
 
         if self.name == "mahoraga":
             _write_state(data)
             return None
 
-        other_info = data.get(self.other)
-        other_alive = (
-            isinstance(other_info, dict)
-            and (now - float(other_info.get("ts", 0.0))) < 3.5
-        )
+        opp = self._find_closest_instance(data, now, kinds=(self.other,), my_pos=(ix, iy), max_age=3.5)
+        other_alive = opp is not None
 
         trigger_bgm = False
         if other_alive:
@@ -145,65 +279,109 @@ class ArenaLink:
         if trigger_bgm:
             open_yuai_dj_youtube()
 
-        if other_alive:
+        if opp is not None:
             return {
-                "x": int(other_info["x"]),
-                "y": int(other_info["y"]),
+                "id": str(opp["id"]),
+                "x": int(opp["x"]),
+                "y": int(opp["y"]),
                 "just_met": trigger_bgm,
             }
         return None
 
-    def is_alive(self, who: str) -> bool:
+    def is_alive(self, who_or_id: str) -> bool:
+        """Return True if an instance with id == who_or_id OR any instance with kind == who_or_id is alive (< 5.0s)."""
         now = time.time()
         data = _read_state()
-        info = data.get(who)
-        return isinstance(info, dict) and (now - float(info.get("ts", 0.0))) < 5.0
+        instances = self._get_instances(data)
+        for inst_id, info in instances.items():
+            if not isinstance(info, dict):
+                continue
+            if (now - float(info.get("ts", 0.0))) < 5.0:
+                if inst_id == who_or_id or info.get("id") == who_or_id or info.get("kind") == who_or_id:
+                    return True
+        return False
 
     def is_mahoraga_alive(self) -> bool:
-        return self.is_alive("mahoraga")
-
-    def get_opponent_pos(self) -> tuple[int, int] | None:
+        """Return True if any OTHER mahoraga instance (id != self.id) is alive (< 5.0s)."""
         now = time.time()
         data = _read_state()
-        other_info = data.get(self.other)
-        if isinstance(other_info, dict) and (now - float(other_info.get("ts", 0.0))) < 3.5:
-            return int(other_info["x"]), int(other_info["y"])
-        # If Sukuna/Gojo is alone with an enemy Mahoraga, target Mahoraga!
-        maho = data.get("mahoraga")
-        if (
-            self.name in ("sukuna", "gojo")
-            and isinstance(maho, dict)
-            and (now - float(maho.get("ts", 0.0))) < 3.5
-            and maho.get("master") != self.name
-        ):
-            return int(maho["x"]), int(maho["y"])
+        instances = self._get_instances(data)
+        for inst_id, info in instances.items():
+            if not isinstance(info, dict):
+                continue
+            if inst_id == self.id:
+                continue
+            if info.get("kind") == "mahoraga" and (now - float(info.get("ts", 0.0))) < 5.0:
+                return True
+        return False
+
+    def get_opponent_target(
+        self,
+        my_x: int | None = None,
+        my_y: int | None = None,
+    ) -> tuple[str, int, int] | None:
+        """Return (target_id, x, y) of closest alive rival instance, or enemy Mahoraga if no main rival alive."""
+        now = time.time()
+        data = _read_state()
+        my_pos = self._my_pos(data, my_x, my_y)
+
+        opp = self._find_closest_instance(data, now, kinds=(self.other,), my_pos=my_pos, max_age=3.5)
+        if opp is not None:
+            return str(opp["id"]), int(opp["x"]), int(opp["y"])
+
+        if self.name in ("sukuna", "gojo"):
+            maho = self._find_closest_instance(
+                data,
+                now,
+                kinds=("mahoraga",),
+                my_pos=my_pos,
+                max_age=3.5,
+                exclude_own_mahoraga=True,
+            )
+            if maho is not None:
+                return str(maho["id"]), int(maho["x"]), int(maho["y"])
+
         return None
 
-    def get_closest_target(self, my_x: int, my_y: int, ignore_name: str | None = None) -> tuple[str, int, int] | None:
-        """For Mahoraga: find closest alive character among Sukuna & Gojo (excluding ignore_name)."""
+    def get_opponent_pos(self) -> tuple[int, int] | None:
+        """Convenience wrapper returning (x, y) of the closest opponent target or None."""
+        target = self.get_opponent_target()
+        if target is None:
+            return None
+        return target[1], target[2]
+
+    def get_closest_target(
+        self,
+        my_x: int,
+        my_y: int,
+        ignore_id: str | None = None,
+        ignore_kind: str | None = None,
+    ) -> tuple[str, str, int, int] | None:
+        """For Mahoraga: return (target_id, target_kind, x, y) of closest alive Sukuna/Gojo."""
         now = time.time()
         data = _read_state()
-        best: tuple[float, str, int, int] | None = None
-        for cand in ("sukuna", "gojo"):
-            if cand == self.name or cand == ignore_name:
-                continue
-            info = data.get(cand)
-            if isinstance(info, dict) and (now - float(info.get("ts", 0.0))) < 3.5:
-                tx, ty = int(info["x"]), int(info["y"])
-                d = math.hypot(tx - my_x, ty - my_y)
-                if best is None or d < best[0]:
-                    best = (d, cand, tx, ty)
-        if best is None:
+        target = self._find_closest_instance(
+            data,
+            now,
+            kinds=("sukuna", "gojo"),
+            my_pos=(int(my_x), int(my_y)),
+            max_age=3.5,
+            ignore_id=ignore_id,
+            ignore_kind=ignore_kind,
+        )
+        if target is None:
             return None
-        return best[1], best[2], best[3]
+        return str(target["id"]), str(target["kind"]), int(target["x"]), int(target["y"])
 
-    def try_claim_attack_turn(self, cooldown_sec: float = 9.0) -> tuple[int, int] | None:
+    def try_claim_attack_turn(self, cooldown_sec: float = 9.0) -> tuple[str, int, int] | None:
+        """Claim an attack turn against the closest alive rival instance, returning (target_id, x, y)."""
         if not self.battle_enabled:
             return None
         now = time.time()
         data = _read_state()
-        other_info = data.get(self.other)
-        if not isinstance(other_info, dict) or (now - float(other_info.get("ts", 0.0))) >= 3.5:
+        my_pos = self._my_pos(data)
+        opp = self._find_closest_instance(data, now, kinds=(self.other,), my_pos=my_pos, max_age=3.5)
+        if opp is None:
             return None
 
         last_ts = float(data.get("last_battle_ts", 0.0))
@@ -212,221 +390,313 @@ class ArenaLink:
 
         if elapsed < cooldown_sec:
             return None
-        if last_atk == self.name and elapsed < cooldown_sec * 1.8:
+        if last_atk == self.id and elapsed < cooldown_sec * 1.8:
             return None
 
         data["last_battle_ts"] = now
-        data["last_attacker"] = self.name
+        data["last_attacker"] = self.id
         _write_state(data)
-        return int(other_info["x"]), int(other_info["y"])
+        return str(opp["id"]), int(opp["x"]), int(opp["y"])
 
     def start_domain_clash(self, clash_duration: float = 4.6) -> dict | None:
+        """Start a targeted domain clash against the closest alive rival instance."""
         now = time.time()
         data = _read_state()
-        other_info = data.get(self.other)
-        if not isinstance(other_info, dict) or (now - float(other_info.get("ts", 0.0))) >= 3.5:
+        my_pos = self._my_pos(data)
+        opp = self._find_closest_instance(data, now, kinds=(self.other,), my_pos=my_pos, max_age=3.5)
+        if opp is None:
             return None
 
-        clash_id = f"{self.name}_{int(now * 1000)}"
+        opp_id = str(opp["id"])
+        opp_x, opp_y = int(opp["x"]), int(opp["y"])
+        if my_pos is not None:
+            mid_x = (my_pos[0] + opp_x) // 2
+            mid_y = (my_pos[1] + opp_y) // 2
+        else:
+            mid_x, mid_y = opp_x, opp_y
+
         winner = "gojo" if random.random() < 0.40 else "sukuna"
-        me_info = data.get(self.name) if isinstance(data.get(self.name), dict) else other_info
-        mid_x = (int(me_info.get("x", other_info["x"])) + int(other_info["x"])) // 2
-        mid_y = (int(me_info.get("y", other_info["y"])) + int(other_info["y"])) // 2
-        clash = {
-            "id": clash_id,
-            "initiator": self.name,
-            "winner": winner,
-            "mid_x": mid_x,
-            "mid_y": mid_y,
-            "ts": now,
-            "resolve_at": now + clash_duration,
-        }
-        data["domain_clash"] = clash
+        clash = self._append_event(
+            data,
+            "domain_clash",
+            target_id=opp_id,
+            extra={
+                "initiator": self.name,
+                "initiator_id": self.id,
+                "opponent_id": opp_id,
+                "winner": winner,
+                "mid_x": mid_x,
+                "mid_y": mid_y,
+                "resolve_at": now + clash_duration,
+            },
+            now=now,
+        )
         data["last_battle_ts"] = now + clash_duration + 4.0
         _write_state(data)
-        self._seen_clash_id = clash_id
+        self._remember_event(str(clash["id"]))
         return clash
 
     def poll_domain_clash(self) -> dict | None:
+        """Return a new domain_clash event ONLY if addressed to this instance and created after spawn."""
         now = time.time()
         data = _read_state()
-        clash = data.get("domain_clash")
-        if not isinstance(clash, dict):
+        events = data.get("events")
+        if not isinstance(events, list):
             return None
-        cid = str(clash.get("id", ""))
-        if not cid or cid == self._seen_clash_id:
-            return None
-        if now - float(clash.get("ts", 0.0)) > 4.0:
-            self._seen_clash_id = cid
-            return None
-        self._seen_clash_id = cid
-        return clash
 
-    def send_ultimate_defeat(self) -> None:
+        for ev in events:
+            if not isinstance(ev, dict) or ev.get("type") != "domain_clash":
+                continue
+            eid = str(ev.get("id", ""))
+            if not eid or eid in self._seen_event_ids:
+                continue
+            if ev.get("opponent_id") != self.id:
+                continue
+            self._remember_event(eid)
+            ev_ts = float(ev.get("ts", 0.0))
+            if ev_ts < self.created_at or (now - ev_ts) > 4.0:
+                continue
+            return ev
+        return None
+
+    def send_ultimate_defeat(self, target_id: str | None = None) -> None:
+        """Send an ultimate defeat event targeted strictly at target_id."""
+        if target_id is None:
+            opp = self.get_opponent_target()
+            if opp is None:
+                return
+            target_id = opp[0]
         now = time.time()
         data = _read_state()
-        data["ultimate_hit"] = {
-            "id": f"ult_{self.name}_{int(now * 1000)}",
-            "target": self.other,
-            "by": self.name,
-            "ts": now,
-        }
+        self._append_event(data, "ultimate_defeat", target_id=target_id, now=now)
         _write_state(data)
 
     def poll_ultimate_defeat(self) -> bool:
+        """Return True ONLY if an ultimate_defeat event was addressed specifically to self.id."""
         now = time.time()
         data = _read_state()
-        hit = data.get("ultimate_hit")
-        if not isinstance(hit, dict) or hit.get("target") != self.name:
+        events = data.get("events")
+        if not isinstance(events, list):
             return False
-        hid = str(hit.get("id", ""))
-        if not hid or hid == self._seen_hit_id:
-            return False
-        self._seen_hit_id = hid
-        return (now - float(hit.get("ts", 0.0))) < 4.0
+
+        for ev in events:
+            if not isinstance(ev, dict) or ev.get("type") != "ultimate_defeat":
+                continue
+            eid = str(ev.get("id", ""))
+            if not eid or eid in self._seen_event_ids:
+                continue
+            if ev.get("target_id") != self.id:
+                continue
+            self._remember_event(eid)
+            ev_ts = float(ev.get("ts", 0.0))
+            if ev_ts >= self.created_at and (now - ev_ts) < 4.0:
+                return True
+        return False
+
+    def send_force(self, kind: str, fx: int, fy: int, target_id: str | None = None) -> None:
+        """Send pull (Blue/蒼) or push (Red/赫) force to target_id (or broadcast to non-same-kind instances)."""
+        now = time.time()
+        data = _read_state()
+        self._append_event(
+            data,
+            "force",
+            target_id=target_id,
+            extra={"kind": kind, "x": int(fx), "y": int(fy)},
+            now=now,
+        )
+        _write_state(data)
+
+    def poll_force(self) -> dict | None:
+        """Poll a force event targeting self.id, an enemy Mahoraga within range, or non-same-kind broadcast."""
+        now = time.time()
+        data = _read_state()
+        events = data.get("events")
+        if not isinstance(events, list):
+            return None
+
+        my_pos = self._my_pos(data)
+        for ev in events:
+            if not isinstance(ev, dict) or ev.get("type") != "force":
+                continue
+            eid = str(ev.get("id", ""))
+            if not eid or eid in self._seen_event_ids:
+                continue
+            if ev.get("by") == self.id or ev.get("by_kind") == self.name:
+                continue
+
+            target_id = ev.get("target_id")
+            applies = False
+            if target_id == self.id:
+                applies = True
+            elif target_id is None:
+                # Broadcast to non-same-kind instances (excluding own summoned Mahoraga)
+                if not (self.name == "mahoraga" and self.master_id and ev.get("by") == self.master_id):
+                    applies = True
+            elif self.name == "mahoraga" and (not self.master_id or ev.get("by") != self.master_id):
+                # Enemy Mahoraga within range is also affected even when force targeted a specific rival
+                if my_pos is None:
+                    applies = True
+                else:
+                    fx = int(ev.get("x", 0))
+                    fy = int(ev.get("y", 0))
+                    if math.hypot(my_pos[0] - fx, my_pos[1] - fy) <= _MAHO_FORCE_RANGE:
+                        applies = True
+
+            if not applies:
+                continue
+
+            self._remember_event(eid)
+            ev_ts = float(ev.get("ts", 0.0))
+            if ev_ts >= self.created_at and (now - ev_ts) < 3.0:
+                return ev
+        return None
+
+    def send_slash_hit(self, skill: str, target_id: str) -> None:
+        """Send a slash hit event targeted strictly at target_id."""
+        now = time.time()
+        data = _read_state()
+        self._append_event(
+            data,
+            "slash_hit",
+            target_id=target_id,
+            extra={"skill": skill},
+            now=now,
+        )
+        _write_state(data)
+
+    def poll_slash_hit(self) -> str | None:
+        """Return slash skill name ONLY if addressed specifically to self.id."""
+        now = time.time()
+        data = _read_state()
+        events = data.get("events")
+        if not isinstance(events, list):
+            return None
+
+        for ev in events:
+            if not isinstance(ev, dict) or ev.get("type") != "slash_hit":
+                continue
+            eid = str(ev.get("id", ""))
+            if not eid or eid in self._seen_event_ids:
+                continue
+            if ev.get("target_id") != self.id:
+                continue
+            self._remember_event(eid)
+            ev_ts = float(ev.get("ts", 0.0))
+            if ev_ts >= self.created_at and (now - ev_ts) < 3.0:
+                return str(ev.get("skill", "dismantle"))
+        return None
 
     def send_mahoraga_kill(self, cause: str) -> None:
         """Broadcast a fatal Domain or Middle-Click Ultimate hit that vaporizes Mahoraga."""
         now = time.time()
         data = _read_state()
-        data["mahoraga_kill"] = {
-            "id": f"mk_{self.name}_{cause}_{int(now * 1000)}",
-            "by": self.name,
-            "cause": cause,
-            "ts": now,
-        }
+        self._append_event(
+            data,
+            "mahoraga_kill",
+            target_id=None,
+            extra={"cause": cause},
+            now=now,
+        )
         _write_state(data)
 
     def poll_mahoraga_kill(self) -> dict | None:
-        """For Mahoraga: ONLY accept fatal Domain or Middle-Click Ultimate hits occurring AFTER spawn."""
+        """For Mahoraga: ONLY accept whitelisted fatal hits occurring AFTER spawn from non-master."""
         now = time.time()
         data = _read_state()
-        ev = data.get("mahoraga_kill")
-        if not isinstance(ev, dict):
+        events = data.get("events")
+        if not isinstance(events, list):
             return None
-        kid = str(ev.get("id", ""))
-        if not kid or kid == self._seen_maho_kill_id:
-            return None
-        self._seen_maho_kill_id = kid
-        ev_ts = float(ev.get("ts", 0.0))
-        if ev_ts < self.created_at or (now - ev_ts) > 4.0:
-            return None
-        if ev.get("cause") not in ("void", "domain", "hollow_purple", "world_slash"):
-            return None
-        # If summoned by Sukuna, Sukuna's own skills don't kill his own Mahoraga!
-        if self.master and ev.get("by") == self.master:
-            return None
-        return ev
 
-    def send_force(self, kind: str, fx: int, fy: int) -> None:
-        """Broadcast pull (Blue/蒼) or push (Red/赫) force to all nearby opponents (Sukuna AND Mahoraga)."""
-        now = time.time()
-        data = _read_state()
-        data["force_event"] = {
-            "id": f"frc_{kind}_{int(now * 1000)}",
-            "by": self.name,
-            "kind": kind,
-            "x": int(fx),
-            "y": int(fy),
-            "ts": now,
-        }
-        _write_state(data)
-
-    def poll_force(self) -> dict | None:
-        now = time.time()
-        data = _read_state()
-        ev = data.get("force_event")
-        if not isinstance(ev, dict) or ev.get("by") == self.name:
-            return None
-        fid = str(ev.get("id", ""))
-        if not fid or fid == self._seen_force_id:
-            return None
-        self._seen_force_id = fid
-        if (now - float(ev.get("ts", 0.0))) < 3.0:
+        for ev in events:
+            if not isinstance(ev, dict) or ev.get("type") != "mahoraga_kill":
+                continue
+            eid = str(ev.get("id", ""))
+            if not eid or eid in self._seen_event_ids:
+                continue
+            self._remember_event(eid)
+            ev_ts = float(ev.get("ts", 0.0))
+            if ev_ts < self.created_at or (now - ev_ts) > 4.0:
+                continue
+            if ev.get("cause") not in ("void", "domain", "hollow_purple", "world_slash"):
+                continue
+            if self.master_id and ev.get("by") == self.master_id:
+                continue
             return ev
         return None
 
-    def send_slash_hit(self, skill: str, target: str | None = None) -> None:
-        now = time.time()
-        data = _read_state()
-        data["slash_hit"] = {
-            "id": f"slh_{skill}_{int(now * 1000)}",
-            "target": target or self.other,
-            "skill": skill,
-            "ts": now,
-        }
-        _write_state(data)
-
     def send_master_died(self) -> None:
-        """Broadcast that Sukuna (Mahoraga's summoner) was defeated or exited -> summoned Mahoraga dies too!"""
+        """Broadcast that this Sukuna (Mahoraga's summoner) was defeated or exited."""
         now = time.time()
         data = _read_state()
-        data["master_died"] = {
-            "id": f"md_{self.name}_{int(now * 1000)}",
-            "master": self.name,
-            "ts": now,
-        }
+        self._append_event(
+            data,
+            "master_died",
+            target_id=None,
+            extra={"master_id": self.id},
+            now=now,
+        )
         _write_state(data)
 
     def poll_master_died(self) -> bool:
-        """For summoned Mahoraga: return True if its summoner died AFTER Mahoraga was summoned."""
-        if not self.master:
+        """For summoned Mahoraga: return True ONLY if its own master_id died AFTER spawn."""
+        if not self.master_id:
             return False
         now = time.time()
         data = _read_state()
-        ev = data.get("master_died")
-        if not isinstance(ev, dict) or ev.get("master") != self.master:
+        events = data.get("events")
+        if not isinstance(events, list):
             return False
-        mid = str(ev.get("id", ""))
-        if not mid or mid == self._seen_master_died_id:
-            return False
-        self._seen_master_died_id = mid
-        ev_ts = float(ev.get("ts", 0.0))
-        return ev_ts >= self.created_at and (now - ev_ts) < 4.0
 
-    def send_erase_kill(self, target: str) -> None:
-        """300%+ Giant Mahoraga attack completely erases the hit character from the desktop!"""
+        for ev in events:
+            if not isinstance(ev, dict) or ev.get("type") != "master_died":
+                continue
+            eid = str(ev.get("id", ""))
+            if not eid or eid in self._seen_event_ids:
+                continue
+            if ev.get("by") != self.master_id:
+                continue
+            self._remember_event(eid)
+            ev_ts = float(ev.get("ts", 0.0))
+            if ev_ts >= self.created_at and (now - ev_ts) < 4.0:
+                return True
+        return False
+
+    def send_erase_kill(self, target_id: str) -> None:
+        """300%+ Giant Mahoraga attack completely erases the specific target_id from the desktop."""
         now = time.time()
         data = _read_state()
-        data["erase_kill"] = {
-            "id": f"ers_{target}_{int(now * 1000)}",
-            "target": target,
-            "by": self.name,
-            "ts": now,
-        }
+        self._append_event(data, "erase_kill", target_id=target_id, now=now)
         _write_state(data)
 
     def poll_erase_kill(self) -> bool:
+        """Return True ONLY if an erase_kill event was addressed specifically to self.id."""
         now = time.time()
         data = _read_state()
-        ev = data.get("erase_kill")
-        if not isinstance(ev, dict) or ev.get("target") != self.name:
+        events = data.get("events")
+        if not isinstance(events, list):
             return False
-        eid = str(ev.get("id", ""))
-        if not eid or eid == self._seen_erase_id:
-            return False
-        self._seen_erase_id = eid
-        return (now - float(ev.get("ts", 0.0))) < 4.0
 
-    def poll_slash_hit(self) -> str | None:
-        now = time.time()
-        data = _read_state()
-        ev = data.get("slash_hit")
-        if not isinstance(ev, dict) or ev.get("target") != self.name:
-            return None
-        sid = str(ev.get("id", ""))
-        if not sid or sid == self._seen_slash_id:
-            return None
-        self._seen_slash_id = sid
-        if (now - float(ev.get("ts", 0.0))) < 3.0:
-            return str(ev.get("skill", "dismantle"))
-        return None
+        for ev in events:
+            if not isinstance(ev, dict) or ev.get("type") != "erase_kill":
+                continue
+            eid = str(ev.get("id", ""))
+            if not eid or eid in self._seen_event_ids:
+                continue
+            if ev.get("target_id") != self.id:
+                continue
+            self._remember_event(eid)
+            ev_ts = float(ev.get("ts", 0.0))
+            if ev_ts >= self.created_at and (now - ev_ts) < 4.0:
+                return True
+        return False
 
     def cleanup(self) -> None:
+        """Remove this instance from data['instances']."""
         try:
             data = _read_state()
-            if isinstance(data.get(self.name), dict) and data[self.name].get("pid") == self.pid:
-                del data[self.name]
+            instances = data.get("instances")
+            if isinstance(instances, dict) and self.id in instances:
+                del instances[self.id]
                 _write_state(data)
         except Exception:
             pass

@@ -144,7 +144,7 @@ def _play_mci_mp3(path: str, alias: str) -> None:
 class SoundBank:
     """Loads custom anime audio (.mp3/.wav) from sfx/custom/ (or sfx/), with built-in WAV fallback."""
 
-    NAMES = ("dismantle", "cleave", "domain", "domain_open", "domain_loop", "fuga", "fuga_full", "gambare", "world_slash")
+    NAMES = ("dismantle", "cleave", "domain", "domain_open", "domain_loop", "fuga", "fuga_full", "gambare", "world_slash", "laugh", "know_place")
 
     def __init__(self) -> None:
         self.enabled: bool = True

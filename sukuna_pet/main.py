@@ -80,9 +80,10 @@ class SukunaDesktopPet:
 
         self._rebuild_sprites(self.pet_size)
 
-        # Initial placement: bottom-right area of primary monitor
-        self.x = int(self.pw - self.win_w - 80)
-        self.y = int(self.ph - self.win_h - 60)
+        # Initial placement: bottom-right area of primary monitor (slight random offset for multi-instance)
+        offset = random.randint(-120, 40)
+        self.x = max(self.vx, min(self.vx + self.sw - self.win_w, int(self.pw - self.win_w - 80 + offset)))
+        self.y = max(self.vy, min(self.vy + self.sh - self.win_h, int(self.ph - self.win_h - 60 + offset // 3)))
         self.root.geometry(f"{self.win_w}x{self.win_h}+{self.x}+{self.y}")
 
         # Audio & Fullscreen VFX Overlay
@@ -91,7 +92,7 @@ class SukunaDesktopPet:
         self.arena = ArenaLink("sukuna")
 
         # State
-        self.state = "idle"  # idle, walk, charge, dismantle, cleave, domain, fuga
+        self.state = "idle"  # idle, walk, charge, dismantle, cleave, domain, fuga, laugh, know_place
         self.busy = False
         self.wander_var = tk.BooleanVar(value=True)
         self.sound_var = tk.BooleanVar(value=True)
@@ -126,6 +127,7 @@ class SukunaDesktopPet:
         self._anim_tick = 0
         self._walk_target_x: int | None = None
         self._next_wander = time.perf_counter() + random.uniform(4.0, 9.0)
+        self._next_emote = time.perf_counter() + random.uniform(16.0, 28.0)
         self._last_arena_tick = 0.0
 
         # Bindings
@@ -174,6 +176,9 @@ class SukunaDesktopPet:
         self.menu.add_command(label="中鍵：蓄力吟唱「空間斬」", command=self.trigger_world_slash)
         self.menu.add_command(label="Shift+左鍵：召喚「魔虛羅」(最多1隻)", command=self.trigger_summon_mahoraga)
         self.menu.add_command(label="長按：伏魔御廚子 → 竈開", command=self.trigger_domain)
+        self.menu.add_separator()
+        self.menu.add_command(label="待機演出：狂笑", command=self.trigger_laugh)
+        self.menu.add_command(label="待機演出：認清你的位置，蠢貨", command=self.trigger_know_place)
         self.menu.add_separator()
         self.menu.add_checkbutton(label="宿儺 vs 五條悟 自動互打", variable=self.battle_var, command=self._toggle_battle)
         self.menu.add_command(label="YouTube 播放「雨愛 DJ版」", command=open_yuai_dj_youtube)
@@ -355,36 +360,76 @@ class SukunaDesktopPet:
         ty = random.randint(self.vy + margin_y, max(self.vy + margin_y + 10, self.vy + self.sh - margin_y))
         return tx, ty
 
-    def trigger_dismantle(self, target: tuple[int, int] | None = None, quote: str = "「解」") -> None:
+    def trigger_laugh(self) -> None:
+        if self.busy or self._is_defeated():
+            return
+        self._walk_target_x = None
+        self.state = "laugh"
+        self.sound.play("laugh")
+        self.vfx.play_emote_aura(self._center_screen, duration=3.2)
+        self._say("哈哈哈！有趣，實在太有趣了！", duration=3.2, color="#FF1E42")
+        self._schedule_pose_reset(3250)
+
+    def trigger_know_place(self) -> None:
+        if self.busy or self._is_defeated():
+            return
+        self._walk_target_x = None
+        self.state = "know_place"
+        self.sound.play("know_place")
+        self.vfx.play_emote_aura(self._center_screen, duration=4.2)
+        self._say("認清你的位置，蠢貨。", duration=4.2, color="#FF3B5C")
+        self._schedule_pose_reset(4250)
+
+    def trigger_dismantle(
+        self,
+        target: tuple[int, int] | None = None,
+        target_id: str | None = None,
+        quote: str = "「解」",
+    ) -> None:
         if self.busy or self._is_defeated():
             return
         self.state = "dismantle"
         self._say(quote, duration=0.95, color="#FF3B5C")
         self.sound.play("dismantle")
         cx, cy = self._center_screen()
-        opp = self.arena.get_opponent_pos()
         if target is None:
-            target = opp
-        tx, ty = target if target else self._random_target(160, 140)
+            opp = self.arena.get_opponent_target(cx, cy)
+            if opp is not None:
+                target_id, tx, ty = opp
+            else:
+                tx, ty = self._random_target(160, 140)
+        else:
+            tx, ty = target
         self.vfx.play_dismantle(cx, cy, tx, ty)
-        if opp is not None:
-            self.root.after(200, lambda: self.arena.send_slash_hit("dismantle"))
+        if target_id is not None:
+            tid = target_id
+            self.root.after(200, lambda: self.arena.send_slash_hit("dismantle", target_id=tid))
         self._schedule_pose_reset(650)
 
-    def trigger_cleave(self, target: tuple[int, int] | None = None, quote: str = "「捌」") -> None:
+    def trigger_cleave(
+        self,
+        target: tuple[int, int] | None = None,
+        target_id: str | None = None,
+        quote: str = "「捌」",
+    ) -> None:
         if self.busy or self._is_defeated():
             return
         self.state = "cleave"
         self._say(quote, duration=1.05, color="#FF1E42")
         self.sound.play("cleave")
         cx, cy = self._center_screen()
-        opp = self.arena.get_opponent_pos()
         if target is None:
-            target = opp
-        tx, ty = target if target else self._random_target(220, 200)
+            opp = self.arena.get_opponent_target(cx, cy)
+            if opp is not None:
+                target_id, tx, ty = opp
+            else:
+                tx, ty = self._random_target(220, 200)
+        else:
+            tx, ty = target
         self.vfx.play_cleave(cx, cy, tx, ty)
-        if opp is not None:
-            self.root.after(240, lambda: self.arena.send_slash_hit("cleave"))
+        if target_id is not None:
+            tid = target_id
+            self.root.after(240, lambda: self.arena.send_slash_hit("cleave", target_id=tid))
         self._schedule_pose_reset(950)
 
     def trigger_summon_mahoraga(self) -> None:
@@ -418,7 +463,7 @@ class SukunaDesktopPet:
             exe = pyw if os.path.exists(pyw) else py_exe
             try:
                 subprocess.Popen(
-                    [exe, maho_main, "--summoned-by", "sukuna", "--spawn-x", str(spawn_x), "--spawn-y", str(spawn_y)],
+                    [exe, maho_main, "--summoned-by", self.arena.id, "--spawn-x", str(spawn_x), "--spawn-y", str(spawn_y)],
                     cwd=os.path.dirname(maho_main),
                 )
             except Exception:
@@ -444,8 +489,8 @@ class SukunaDesktopPet:
         self._say("『龍鱗』…", duration=0.8, color="#FF4D6D")
         self.sound.play("world_slash")
         cx, cy = self._center_screen()
-        opp = self.arena.get_opponent_pos()
-        tx, ty = opp if opp else (None, None)
+        opp = self.arena.get_opponent_target(cx, cy)
+        target_id, tx, ty = opp if opp is not None else (None, None, None)
 
         self._cancel_job("_busy_failsafe_job")
 
@@ -467,8 +512,8 @@ class SukunaDesktopPet:
             elif phase == "ws_slash":
                 self.state = "dismantle"
                 self._say("斬斷世界之「解」！！", duration=2.0, color="#FF1E42")
-                if self.arena.get_opponent_pos() is not None:
-                    self.arena.send_ultimate_defeat()
+                if target_id is not None:
+                    self.arena.send_ultimate_defeat(target_id=target_id)
                 if self.arena.is_mahoraga_alive():
                     self.arena.send_mahoraga_kill("world_slash")
 
@@ -621,12 +666,21 @@ class SukunaDesktopPet:
             return
 
         if not self.busy and not self._is_defeated() and not self._dragging and not self._charging:
-            target = self.arena.try_claim_attack_turn(cooldown_sec=9.0)
-            if target is not None:
+            claimed = self.arena.try_claim_attack_turn(cooldown_sec=9.0)
+            if claimed is not None:
+                target_id, tx, ty = claimed
                 if random.random() < 0.55:
-                    self.trigger_dismantle(target=target, quote=random.choice(["五條悟，吃我「解」！", "凡夫，接招「解」！"]))
+                    self.trigger_dismantle(
+                        target=(tx, ty),
+                        target_id=target_id,
+                        quote=random.choice(["五條悟，吃我「解」！", "凡夫，接招「解」！"]),
+                    )
                 else:
-                    self.trigger_cleave(target=target, quote=random.choice(["把你切成 2.5！「捌」！", "五條悟！「捌」！"]))
+                    self.trigger_cleave(
+                        target=(tx, ty),
+                        target_id=target_id,
+                        quote=random.choice(["把你切成 2.5！「捌」！", "五條悟！「捌」！"]),
+                    )
 
     def _animate(self) -> None:
         now = time.perf_counter()
@@ -669,6 +723,21 @@ class SukunaDesktopPet:
                     self.x += step
                     self.root.geometry(f"+{self.x}+{self.y}")
 
+        # Automatic idle emote timer (狂笑 / 認清你的位置，蠢貨)
+        if (
+            now >= self._next_emote
+            and not self.busy
+            and not self._is_defeated()
+            and not self._dragging
+            and not self._charging
+            and self.state in ("idle", "walk")
+        ):
+            self._next_emote = now + random.uniform(16.0, 28.0)
+            if random.random() < 0.5:
+                self.trigger_laugh()
+            else:
+                self.trigger_know_place()
+
         # Pick sprite frame + subtle breathing/walking bob
         bob_y = 0
         if now < self._blob_until:
@@ -677,6 +746,12 @@ class SukunaDesktopPet:
         elif self.state == "blob":
             self.state = "idle"
             frame_key = "idle"
+        elif self.state == "laugh":
+            frame_key = "laugh"
+            bob_y = -abs(int(math.sin(self._anim_tick * 0.85) * 6))
+        elif self.state == "know_place":
+            frame_key = "know_place"
+            bob_y = int(math.sin(self._anim_tick * 0.22) * 2)
         elif self.state in ("dismantle", "cleave", "charge", "domain", "fuga", "summon"):
             frame_key = self.state
             bob_y = int(math.sin(self._anim_tick * 0.45) * 2)

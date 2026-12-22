@@ -164,6 +164,17 @@ def load_sukuna_sprites(size: int = 185) -> dict[str, Image.Image]:
     else:
         summon_rgba = domain_rgba
 
+    # Load idle emotes: Maniacal Laugh (left) & Know your place, fool (right) from assets/sukuna_emotes.jpg
+    emotes_path = os.path.join(ASSETS_DIR, "sukuna_emotes.jpg")
+    if os.path.exists(emotes_path):
+        es = Image.open(emotes_path).convert("RGB")
+        ew, eh = es.size
+        laugh_rgba = _fit_bottom_center(_remove_green_bg(es.crop((0, 0, ew // 2, eh))), target_w, target_h)
+        know_rgba = _fit_bottom_center(_remove_green_bg(es.crop((ew // 2, 0, ew, eh))), target_w, target_h)
+    else:
+        laugh_rgba = attack_rgba
+        know_rgba = idle_rgba
+
     return {
         "idle": _to_chroma(idle_rgba),
         "walk_1": _to_chroma(walk_1_rgba),
@@ -175,6 +186,8 @@ def load_sukuna_sprites(size: int = 185) -> dict[str, Image.Image]:
         "fuga": _to_chroma(fuga_rgba),
         "blob": _to_chroma(blob_full),
         "summon": _to_chroma(summon_rgba),
+        "laugh": _to_chroma(laugh_rgba),
+        "know_place": _to_chroma(know_rgba),
     }
 
 

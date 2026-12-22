@@ -16,6 +16,7 @@ import ctypes
 import math
 import os
 import random
+import sys
 import time
 import tkinter as tk
 import webbrowser
@@ -52,7 +53,7 @@ class MahoragaDesktopPet:
     def __init__(self, master: str | None = None, spawn_x: int | None = None, spawn_y: int | None = None) -> None:
         _enable_dpi_awareness()
 
-        self.master = master  # "sukuna" if summoned by Sukuna, else None
+        self.master = master  # summoner instance ID (e.g. "sukuna_12345") if summoned, else None
         self.root = tk.Tk()
         self.root.title("魔虛羅桌寵")
         self.root.overrideredirect(True)
@@ -116,7 +117,7 @@ class MahoragaDesktopPet:
 
         # Freestyle / Butterfly-Stroke charge state
         self._swim_target: tuple[int, int] | None = None
-        self._swim_target_name: str | None = None
+        self._swim_target_info: tuple[str, str] | None = None
         self._swim_deadline = 0.0
         self._swim_splash_tick = 0
         self._vel_x = 0.0
@@ -163,7 +164,7 @@ class MahoragaDesktopPet:
                 self.root.deiconify()
                 self.root.geometry(f"{self.win_w}x{self.win_h}+{self.x}+{self.y}")
                 self._lift_pet()
-                if master == "sukuna":
+                if master and master.startswith("sukuna"):
                     self._say("宿儺召喚！目標：五條悟！", duration=3.0, color="#FFD23F")
                 else:
                     self._say("八握劍 異戒神將 魔虛羅", duration=2.8, color="#FFD23F")
@@ -270,16 +271,20 @@ class MahoragaDesktopPet:
         except Exception:
             return (self.x + self.win_w // 2, self.y + self.pad_top + self.sprite_h // 2)
 
-    def _find_target(self) -> tuple[str | None, int, int]:
+    def _find_target(self) -> tuple[str | None, str | None, int, int]:
         cx, cy = self._center_screen()
-        ignore = self.master if self.master == "sukuna" else None
-        hit = self.arena.get_closest_target(cx, cy, ignore_name=ignore)
+        hit = self.arena.get_closest_target(
+            cx,
+            cy,
+            ignore_id=self.master,
+            ignore_kind="sukuna" if (self.master and self.master.startswith("sukuna")) else None,
+        )
         if hit is not None:
-            return hit[0], hit[1], hit[2]
+            return hit[0], hit[1], hit[2], hit[3]
         # Random fallback target on screen
         tx = random.randint(self.vx + 180, max(self.vx + 190, self.vx + self.sw - 180))
         ty = random.randint(self.vy + 160, max(self.vy + 170, self.vy + self.sh - 160))
-        return None, tx, ty
+        return None, None, tx, ty
 
     # ------------------------------------------------------------------
     # Input Handlers: Click (Sword Wave), Double-Click (Freestyle Swim), Middle-Hold (Propeller!)
@@ -389,43 +394,43 @@ class MahoragaDesktopPet:
 
         self._pose_reset_job = self.root.after(delay_ms, _reset)
 
-    def _on_hit_target(self, target_name: str | None) -> None:
+    def _on_hit_target(self, target_id: str | None, target_kind: str | None) -> None:
         """Apply hit effects when Mahoraga's attack connects: 300%+ erases target; else Gojo's Infinity can block!"""
-        if not target_name:
+        if not target_id:
             return
         if self.growth_scale >= 3.0:
-            self.arena.send_erase_kill(target_name)
+            self.arena.send_erase_kill(target_id)
             self._has_erased_someone = True
             self._last_erase_time = time.perf_counter()
             self._say("300% 完全適應！抹除目標！", duration=2.4, color="#FFF066")
-        elif target_name == "gojo":
-            self.arena.send_slash_hit("mahoraga_sword", target="gojo")
+        elif target_kind == "gojo":
+            self.arena.send_slash_hit("mahoraga_sword", target_id=target_id)
 
     def trigger_sword_wave(self) -> None:
         if self.dead:
             return
         cx, cy = self._center_screen()
-        t_name, tx, ty = self._find_target()
+        t_id, t_kind, tx, ty = self._find_target()
         self.state = "slash_l" if tx < cx else "slash_r"
-        lbl = f"退魔之劍！瞄準{'五條悟' if t_name == 'gojo' else '宿儺'}！" if t_name else "退魔之劍・劍氣！"
+        lbl = f"退魔之劍！瞄準{'五條悟' if t_kind == 'gojo' else '宿儺'}！" if t_id else "退魔之劍・劍氣！"
         self._say(lbl, duration=1.2, color="#FFE066")
         self.sound.play("sword")
         self.vfx.play_sword_wave(cx, cy, tx, ty, scale=self.growth_scale)
-        if t_name:
-            self.root.after(240, lambda tn=t_name: self._on_hit_target(tn))
+        if t_id:
+            self.root.after(240, lambda tid=t_id, tkd=t_kind: self._on_hit_target(tid, tkd))
         self._schedule_pose_reset(680)
 
     def trigger_freestyle_swim(self) -> None:
         if self.dead:
             return
         cx, cy = self._center_screen()
-        t_name, tx, ty = self._find_target()
+        t_id, t_kind, tx, ty = self._find_target()
         self._walk_target_x = None
         self._swim_target = (tx, ty)
-        self._swim_target_name = t_name
+        self._swim_target_info = (t_id, t_kind) if (t_id and t_kind) else None
         self._swim_deadline = time.perf_counter() + 2.2
         self.state = "swim_l" if tx < cx else "swim_r"
-        lbl = f"蝶泳衝鋒！碾碎{'五條悟' if t_name == 'gojo' else '宿儺'}！" if t_name else "澀谷蝶泳衝鋒！！"
+        lbl = f"蝶泳衝鋒！碾碎{'五條悟' if t_kind == 'gojo' else '宿儺'}！" if t_id else "澀谷蝶泳衝鋒！！"
         self._say(lbl, duration=2.2, color="#66F2FF")
         self.sound.play("swim")
 
@@ -459,13 +464,13 @@ class MahoragaDesktopPet:
                 self.trigger_death("ritual_complete")
                 return
 
-        # If summoned by Sukuna and Sukuna dies/is defeated or closes -> Mahoraga dies too!
-        if self.master == "sukuna":
+        # If summoned by a specific master instance and that master dies/is defeated or closes -> Mahoraga dies too!
+        if self.master:
             if self.arena.poll_master_died():
                 self.trigger_death("master_died")
                 return
             if now - self._spawn_time > 4.0:
-                if not self.arena.is_alive("sukuna"):
+                if not self.arena.is_alive(self.master):
                     self._master_missing_ticks += 1
                     if self._master_missing_ticks >= 5:
                         self.trigger_death("master_died")
@@ -504,8 +509,15 @@ class MahoragaDesktopPet:
             and self._swim_target is None
             and now >= self._next_auto_attack
         ):
-            ignore = self.master if self.master == "sukuna" else None
-            if self.arena.get_closest_target(cx, cy, ignore_name=ignore) is not None:
+            if (
+                self.arena.get_closest_target(
+                    cx,
+                    cy,
+                    ignore_id=self.master,
+                    ignore_kind="sukuna" if (self.master and self.master.startswith("sukuna")) else None,
+                )
+                is not None
+            ):
                 self._next_auto_attack = now + random.uniform(7.5, 11.5)
                 if random.random() < 0.55:
                     self.trigger_sword_wave()
@@ -587,13 +599,13 @@ class MahoragaDesktopPet:
             dist = math.hypot(dx, dy)
             reach = max(72, int(self.win_w * 0.34))
             if dist <= reach or now >= self._swim_deadline:
-                t_hit = self._swim_target_name
+                t_hit = self._swim_target_info
                 self._swim_target = None
-                self._swim_target_name = None
+                self._swim_target_info = None
                 self.state = "idle"
                 self.vfx.play_swim_burst(tx, ty, scale=self.growth_scale)
                 if t_hit:
-                    self._on_hit_target(t_hit)
+                    self._on_hit_target(t_hit[0], t_hit[1])
                 self.trigger_sword_wave()
             else:
                 speed = 19.0
@@ -681,4 +693,6 @@ if __name__ == "__main__":
     parser.add_argument("--spawn-x", type=int, default=None)
     parser.add_argument("--spawn-y", type=int, default=None)
     args = parser.parse_args()
+    if ArenaLink("mahoraga").is_mahoraga_alive():
+        sys.exit(0)
     MahoragaDesktopPet(master=args.summoned_by, spawn_x=args.spawn_x, spawn_y=args.spawn_y).run()
