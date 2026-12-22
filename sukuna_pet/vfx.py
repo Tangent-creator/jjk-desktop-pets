@@ -536,66 +536,53 @@ class VFXOverlay:
                         if bt < 0.12:
                             c.create_line(*b["pts"], fill="#FFFFFF", width=2)
 
-            # Tug-of-war collision seam & Shrine X position during Domain Clash!
-            if is_clash:
-                if not in_fuga and not in_shatter:
-                    lean = min(1.0, max(0.0, (t - 2.4) / 2.2)) * (-140 if sukuna_wins_clash else 140)
-                    seam_x = int(cx_screen + math.sin(t * 9.5) * 45 + math.sin(t * 23.0) * 18 + lean)
-                    cur_shrine_x = int(self.sw * 0.76 + (seam_x - cx_screen) * 0.35)
-                elif in_fuga:
-                    # Sukuna won! Surge Shrine smoothly to center screen as sole remaining domain!
-                    surge = min(1.0, ft / 0.45)
-                    ease_s = 1.0 - (1.0 - surge) ** 3
-                    seam_x = int(cx_screen * (1.0 - ease_s))
-                    cur_shrine_x = int(self.sw * 0.74 + (cx_screen - self.sw * 0.74) * ease_s)
-                else:
-                    seam_x = int(cx_screen + 220)
-                    cur_shrine_x = int(self.sw * 0.78)
-            else:
-                seam_x = 0
-                cur_shrine_x = shrine_x
+            # Center-overlapping Domain Clash: Shrine & Unlimited Void repeatedly overlap & flicker at center screen!
+            clash_show = True
+            if is_clash and not in_fuga and not in_shatter:
+                # Opposite phase to Gojo's flicker so they clash & overlap back-and-forth in center!
+                phase_wave = -math.sin(t * 16.0)
+                bias = min(0.85, max(0.0, (t - 2.6) / 2.0)) * (1.0 if sukuna_wins_clash else -1.0)
+                clash_show = (phase_wave + bias) >= -0.15
 
             # ---- STAGE 2 & 3: Malevolent Shrine + Infinite Slash Storm while held ----
-            if t >= 0.90 and (not in_fuga or ft < 1.40) and not (in_shatter and ft > 0.45):
+            if t >= 0.90 and (not in_fuga or ft < 1.40) and not (in_shatter and ft > 0.40) and clash_show:
                 if t >= 11.8 and not in_fuga and not in_shatter:
                     emit_phase("domain_loop")
 
                 border_col = "#D90F35" if not in_fuga else "#FF6B14"
                 if int(t * 14) % 2 == 1:
                     border_col = "#7A071C" if not in_fuga else "#C43B00"
-                if is_clash and not in_fuga and not in_shatter:
-                    c.create_rectangle(max(0, seam_x), 0, self.sw, self.sh, outline=border_col, width=22)
-                else:
-                    c.create_rectangle(0, 0, self.sw, self.sh, outline=border_col, width=28)
+                c.create_rectangle(0, 0, self.sw, self.sh, outline=border_col, width=28)
 
                 rise = min(1.0, (t - 0.90) / 0.95)
                 ease = 1.0 - (1.0 - rise) ** 3
                 sy = shrine_target_y + int((1.0 - ease) * 340) + shake_y
-                sx = cur_shrine_x + shake_x
+                sx = shrine_x + shake_x
 
-                moon_r = int((210 if (is_clash and not in_fuga) else 260) * ease + math.sin(t * 7.0) * 12)
+                moon_r = int(260 * ease + math.sin(t * 7.0) * 12)
                 if moon_r > 20:
                     c.create_oval(sx - moon_r, sy - moon_r - 20, sx + moon_r, sy + moon_r - 20, fill="#3D040E", outline="#B80D2B", width=6)
                     inner_r = int(moon_r * 0.72)
                     c.create_oval(sx - inner_r, sy - inner_r - 20, sx + inner_r, sy + inner_r - 20, fill="#7A091D", outline="")
 
                 if ease > 0.35:
-                    for mi in range(-5, 6):
-                        mx = sx + mi * 68 + int(math.sin(t * 4 + mi) * 12)
+                    for mi in range(-7, 8):
+                        mx = sx + mi * 72 + int(math.sin(t * 4 + mi) * 12)
                         my = sy + 180 + int(math.cos(t * 5 + mi) * 8)
-                        if not (is_clash and not in_fuga) or mx > seam_x + 20:
-                            c.create_rectangle(mx - 44, my - 24, mx + 44, my + 24, fill="#220309", outline="#8F0B24", width=2)
+                        c.create_rectangle(mx - 46, my - 26, mx + 46, my + 26, fill="#220309", outline="#8F0B24", width=2)
 
                 c.create_image(sx, sy, image=self._shrine_photo, anchor="center")
 
                 for sp in shrine_particles:
                     py = (sp["y"] + sp["vy"] * (t - 0.90)) % self.sh
                     px = sp["x"] + math.sin(t * 4.0 + sp["sz"]) * 14
-                    if (is_clash and not in_fuga) and px < seam_x:
-                        continue
                     sz = sp["sz"]
                     col = sp["col"] if not in_fuga else "#FF8C1A"
                     c.create_rectangle(px, py, px + sz, py + sz, fill=col, outline="")
+
+                if is_clash and not in_fuga and not in_shatter:
+                    r_cl = 150 + int((t * 520) % 360)
+                    c.create_oval(cx_screen - r_cl, cy_screen - r_cl, cx_screen + r_cl, cy_screen + r_cl, outline="#FF1E42", width=6)
 
             # Cut-In Banner for Domain Expansion (solo only; during clash Gojo's overlay draws the VS banner)
             if 0.15 <= t <= 2.15 and not is_clash:
@@ -610,11 +597,10 @@ class VFXOverlay:
             # ---- STAGE 3: Continuous Infinite Slash Storm while held! ----
             if t >= 2.00 and not in_fuga and not in_shatter:
                 emit_phase("storm")
-                # Spawn fresh slashes dynamically (right of seam_x during clash!)
-                min_sx = (seam_x + 40) if is_clash else 40
+                # Spawn fresh slashes dynamically across screen!
                 while t - last_spawn_t[0] >= 0.022:
                     last_spawn_t[0] += 0.022
-                    sx_p = random.uniform(min(min_sx, self.sw - 80), self.sw - 40)
+                    sx_p = random.uniform(40, self.sw - 40)
                     sy_p = random.uniform(60, self.sh - 60)
                     ang = random.uniform(0, math.pi)
                     ln = random.uniform(240, 760)
@@ -756,11 +742,11 @@ class VFXOverlay:
                     c.create_text(cx_screen + 5, ty_text + 5, text="竈 ・ 開", font=("Microsoft JhengHei UI", 58, "bold"), fill="#2B0500")
                     c.create_text(cx_screen, ty_text, text="竈 ・ 開", font=("Microsoft JhengHei UI", 58, "bold"), fill="#FFF6C4")
 
-            if in_shatter and ft < 0.95:
+            if in_shatter and ft < 0.90:
                 # Shattered by Gojo's Unlimited Void!
                 for ci in range(8):
                     ang = ci * (math.tau / 8)
-                    c.create_line(cur_shrine_x, shrine_target_y, cur_shrine_x + math.cos(ang) * 520, shrine_target_y + math.sin(ang) * 420, fill="#33E6FF", width=6)
+                    c.create_line(cx_screen, cy_screen, cx_screen + math.cos(ang) * 650, cy_screen + math.sin(ang) * 480, fill="#33E6FF", width=6)
 
             # Widescreen cinema bars on top (hide immediately if shattered so only Gojo's winning domain remains!)
             if bh > 0 and not (in_shatter and ft > 0.35):

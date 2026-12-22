@@ -332,6 +332,9 @@ class GojoDesktopPet:
             target = self.arena.get_opponent_pos()
         tx, ty = target if target else self._random_target(180, 160)
         self.vfx.play_blue(cx, cy, tx, ty)
+        if self.arena.get_opponent_pos() is not None:
+            # Pull Sukuna a short distance toward Gojo!
+            self.root.after(240, lambda: self.arena.send_force("pull", cx, cy))
         self._schedule_pose_reset(900)
 
     def trigger_red(self, target: tuple[int, int] | None = None, quote: str = "術式反轉「赫」") -> None:
@@ -345,6 +348,9 @@ class GojoDesktopPet:
             target = self.arena.get_opponent_pos()
         tx, ty = target if target else self._random_target(200, 180)
         self.vfx.play_red(cx, cy, tx, ty)
+        if self.arena.get_opponent_pos() is not None:
+            # Knock Sukuna back a short distance away from Gojo!
+            self.root.after(220, lambda: self.arena.send_force("push", cx, cy))
         self._schedule_pose_reset(950)
 
     def trigger_hollow_purple(self) -> None:
@@ -380,6 +386,8 @@ class GojoDesktopPet:
                 self._say("『表裡之間』", duration=0.8, color="#FFFFFF")
             elif phase == "purple_boom":
                 self._say("虛式・「茈」！！", duration=2.2, color="#E6B8FF")
+                if self.arena.get_opponent_pos() is not None:
+                    self.arena.send_ultimate_defeat()
 
         def on_done() -> None:
             self._cancel_job("_busy_failsafe_job")
@@ -477,6 +485,11 @@ class GojoDesktopPet:
 
         if info.get("just_met"):
             self._say("會贏喔！《雨愛》放起來！", duration=3.5, color="#33E6FF")
+            return
+
+        # Guaranteed defeat if Sukuna hit us with World-Cutting Slash!
+        if self.arena.poll_ultimate_defeat():
+            self._enter_defeat_form()
             return
 
         # Counter-expand Unlimited Void if Sukuna opened his Domain!

@@ -108,6 +108,8 @@ class SukunaDesktopPet:
         self._busy_failsafe_job: str | None = None
         self._domain_release_cb = None
         self._blob_until = 0.0
+        self._vel_x = 0.0
+        self._vel_y = 0.0
 
         # Idle / wander animation timers
         self._anim_tick = 0
@@ -390,6 +392,8 @@ class SukunaDesktopPet:
             elif phase == "ws_slash":
                 self.state = "dismantle"
                 self._say("斬斷世界之「解」！！", duration=2.0, color="#FF1E42")
+                if self.arena.get_opponent_pos() is not None:
+                    self.arena.send_ultimate_defeat()
 
         def on_done() -> None:
             self._cancel_job("_busy_failsafe_job")
@@ -489,6 +493,35 @@ class SukunaDesktopPet:
             self._say("五條悟…凡夫！", duration=3.2, color="#FF1E42")
             return
 
+        # Guaranteed defeat into 宿坨 (blob) if Gojo hit us with 200% Hollow Purple!
+        if self.arena.poll_ultimate_defeat():
+            self._blob_until = time.perf_counter() + 5.0
+            self.state = "blob"
+            self._say("咕嚕…被茈炸成宿坨了！(快點我吐手指)", duration=4.8, color="#FF4A6B")
+            return
+
+        # Short-range pull (蒼) / knockback (赫) physics from Gojo!
+        frc = self.arena.poll_force()
+        if frc is not None and not self._dragging:
+            dx = float(frc["x"]) - cx
+            dy = float(frc["y"]) - cy
+            dist = max(1.0, math.hypot(dx, dy))
+            ux, uy = dx / dist, dy / dist
+            if frc.get("kind") == "pull":
+                # Pull Sukuna ~85px toward Gojo's Blue
+                self._vel_x += ux * 16.0
+                self._vel_y += uy * 6.0
+                self._walk_target_x = None
+                if not self.busy:
+                    self._say("唔…「蒼」的引力！", duration=1.4, color="#33E6FF")
+            elif frc.get("kind") == "push":
+                # Knock Sukuna ~110px away from Gojo's Red
+                self._vel_x -= ux * 21.0
+                self._vel_y -= uy * 8.0
+                self._walk_target_x = None
+                if not self.busy:
+                    self._say("嘖…「赫」的斥力！", duration=1.4, color="#FF3355")
+
         # Counter-expand Malevolent Shrine if Gojo opened Unlimited Void!
         clash = self.arena.poll_domain_clash()
         if clash is not None and not self.busy:
@@ -507,6 +540,17 @@ class SukunaDesktopPet:
         now = time.perf_counter()
         self._anim_tick += 1
         self._tick_arena(now)
+
+        # Apply damped pull (蒼) / knockback (赫) slide physics
+        if (abs(self._vel_x) > 0.4 or abs(self._vel_y) > 0.4) and not self._dragging:
+            self.x = int(max(10, min(self.sw - self.win_w - 10, self.x + self._vel_x)))
+            self.y = int(max(10, min(self.sh - self.win_h - 10, self.y + self._vel_y)))
+            self.root.geometry(f"+{self.x}+{self.y}")
+            self._vel_x *= 0.80
+            self._vel_y *= 0.80
+        else:
+            self._vel_x = 0.0
+            self._vel_y = 0.0
 
         # Autonomous wandering when idle
         if (

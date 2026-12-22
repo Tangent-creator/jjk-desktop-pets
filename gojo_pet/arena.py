@@ -75,6 +75,8 @@ class ArenaLink:
         self.coexisting = False
         self.battle_enabled = True
         self._seen_clash_id: str = ""
+        self._seen_hit_id: str = ""
+        self._seen_force_id: str = ""
 
     def heartbeat(self, x: int, y: int) -> dict | None:
         """Update own position and return opponent info if opponent is alive, else None."""
@@ -186,6 +188,60 @@ class ArenaLink:
             return None
         self._seen_clash_id = cid
         return clash
+
+    def send_ultimate_defeat(self) -> None:
+        """Notify opponent that they were hit by our middle-click ultimate (World Slash / Hollow Purple)."""
+        now = time.time()
+        data = _read_state()
+        data["ultimate_hit"] = {
+            "id": f"ult_{self.name}_{int(now * 1000)}",
+            "target": self.other,
+            "by": self.name,
+            "ts": now,
+        }
+        _write_state(data)
+
+    def poll_ultimate_defeat(self) -> bool:
+        """Return True if we were just defeated by the opponent's middle-click ultimate."""
+        now = time.time()
+        data = _read_state()
+        hit = data.get("ultimate_hit")
+        if not isinstance(hit, dict) or hit.get("target") != self.name:
+            return False
+        hid = str(hit.get("id", ""))
+        if not hid or hid == self._seen_hit_id:
+            return False
+        self._seen_hit_id = hid
+        return (now - float(hit.get("ts", 0.0))) < 4.0
+
+    def send_force(self, kind: str, fx: int, fy: int) -> None:
+        """Broadcast a pull (Blue/蒼) or push (Red/赫) force centered at (fx, fy) to the opponent."""
+        now = time.time()
+        data = _read_state()
+        data["force_event"] = {
+            "id": f"frc_{kind}_{int(now * 1000)}",
+            "target": self.other,
+            "kind": kind,  # "pull" or "push"
+            "x": int(fx),
+            "y": int(fy),
+            "ts": now,
+        }
+        _write_state(data)
+
+    def poll_force(self) -> dict | None:
+        """Return a new pull/push force event targeting us, if any."""
+        now = time.time()
+        data = _read_state()
+        ev = data.get("force_event")
+        if not isinstance(ev, dict) or ev.get("target") != self.name:
+            return None
+        fid = str(ev.get("id", ""))
+        if not fid or fid == self._seen_force_id:
+            return None
+        self._seen_force_id = fid
+        if (now - float(ev.get("ts", 0.0))) < 3.0:
+            return ev
+        return None
 
     def cleanup(self) -> None:
         """Remove own presence when exiting."""
