@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import ctypes
 import math
 import os
 import random
 import struct
+import threading
 import wave
 
 try:
@@ -16,6 +18,7 @@ except ImportError:
 
 SAMPLE_RATE = 22050
 SFX_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sfx")
+CUSTOM_DIR = os.path.join(SFX_DIR, "custom")
 
 
 def _write_wav(path: str, samples: list[float]) -> None:
@@ -126,12 +129,35 @@ def _gen_death() -> list[float]:
     return out
 
 
+def _play_mci_mp3(path: str, alias: str) -> None:
+    try:
+        mci = ctypes.windll.winmm.mciSendStringW
+        mci(f"close {alias}", None, 0, None)
+        if mci(f'open "{path}" type mpegvideo alias {alias}', None, 0, None) == 0:
+            mci(f"play {alias} from 0", None, 0, None)
+    except Exception:
+        pass
+
+
 class MahoragaSoundBank:
-    """Lightweight 22kHz Mono WAV sound effects for Mahoraga."""
+    """Lightweight 22kHz Mono WAV sound effects for Mahoraga + custom anime summoning audio in sfx/custom/."""
+
+    NAMES = ("sword", "swim", "wheel_click", "prop_slow", "prop_med", "prop_fast", "death", "summon")
 
     def __init__(self) -> None:
         self.enabled: bool = True
         os.makedirs(SFX_DIR, exist_ok=True)
+        os.makedirs(CUSTOM_DIR, exist_ok=True)
+        readme = os.path.join(CUSTOM_DIR, "放置魔虛羅原聲說明.txt")
+        if not os.path.exists(readme):
+            with open(readme, "w", encoding="utf-8") as f:
+                f.write(
+                    "把你挑選的魔虛羅動畫原聲（支援 .wav 或 .mp3）放到這個資料夾即可自動套用：\n\n"
+                    "  summon.wav / summon.mp3       -> 出場召喚詞「布瑠部由良由良…」\n"
+                    "  wheel_click.wav / .mp3        -> 法輪轉動「喀鏘」\n"
+                    "  sword.wav / .mp3              -> 退魔之劍揮砍\n"
+                    "  death.wav / .mp3              -> 調伏消散法輪滾落\n"
+                )
         generators = {
             "sword": _gen_sword,
             "swim": _gen_swim,
@@ -140,27 +166,50 @@ class MahoragaSoundBank:
             "prop_med": lambda: _gen_propeller(18.0),
             "prop_fast": lambda: _gen_propeller(28.0),
             "death": _gen_death,
+            "summon": _gen_wheel_click,
         }
-        self._paths: dict[str, str] = {}
+        self._fallback_paths: dict[str, str] = {}
         for name, gen in generators.items():
             p = os.path.join(SFX_DIR, f"{name}.wav")
             if not os.path.exists(p):
                 _write_wav(p, gen())
-            self._paths[name] = p
+            self._fallback_paths[name] = p
+        self._paths: dict[str, str] = {}
+        self.reload()
+
+    def reload(self) -> None:
+        resolved: dict[str, str] = {}
+        for name in self.NAMES:
+            chosen = self._fallback_paths[name]
+            for folder in (CUSTOM_DIR, SFX_DIR):
+                for ext in (".wav", ".mp3"):
+                    if folder == SFX_DIR and ext == ".wav":
+                        continue
+                    cand = os.path.join(folder, f"{name}{ext}")
+                    if os.path.exists(cand):
+                        chosen = cand
+                        break
+                if chosen != self._fallback_paths[name]:
+                    break
+            resolved[name] = chosen
+        self._paths = resolved
 
     def play(self, name: str, loop: bool = False) -> None:
-        if not self.enabled or winsound is None:
+        if not self.enabled:
             return
         path = self._paths.get(name)
         if not path or not os.path.exists(path):
             return
-        try:
-            flags = winsound.SND_FILENAME | winsound.SND_ASYNC
-            if loop:
-                flags |= winsound.SND_LOOP
-            winsound.PlaySound(path, flags)
-        except Exception:
-            pass
+        if path.lower().endswith(".mp3"):
+            threading.Thread(target=_play_mci_mp3, args=(path, f"maho_{name}"), daemon=True).start()
+        elif winsound is not None:
+            try:
+                flags = winsound.SND_FILENAME | winsound.SND_ASYNC
+                if loop:
+                    flags |= winsound.SND_LOOP
+                winsound.PlaySound(path, flags)
+            except Exception:
+                pass
 
     def stop(self) -> None:
         if winsound is not None:

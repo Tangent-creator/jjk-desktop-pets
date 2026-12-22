@@ -66,10 +66,36 @@ class MahoragaVFXOverlay:
         self._tick_job: str | None = None
 
     def _to_local(self, x: int, y: int) -> tuple[int, int]:
+        if self._visible:
+            try:
+                return x - self.canvas.winfo_rootx(), y - self.canvas.winfo_rooty()
+            except Exception:
+                pass
+        return x - self.vx, y - self.vy
+
+    def _monitor_center_local(self, global_x: int, global_y: int) -> tuple[int, int]:
+        """Return canvas-local (cx, cy) of the monitor containing (global_x, global_y)."""
         try:
-            return x - self.canvas.winfo_rootx(), y - self.canvas.winfo_rooty()
+            class POINT(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+            class RECT(ctypes.Structure):
+                _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long), ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+            class MONITORINFO(ctypes.Structure):
+                _fields_ = [("cbSize", ctypes.c_ulong), ("rcMonitor", RECT), ("rcWork", RECT), ("dwFlags", ctypes.c_ulong)]
+
+            hm = ctypes.windll.user32.MonitorFromPoint(POINT(int(global_x), int(global_y)), 2)
+            mi = MONITORINFO()
+            mi.cbSize = ctypes.sizeof(MONITORINFO)
+            if ctypes.windll.user32.GetMonitorInfoW(hm, ctypes.byref(mi)):
+                mcx = (mi.rcMonitor.left + mi.rcMonitor.right) // 2
+                mcy = (mi.rcMonitor.top + mi.rcMonitor.bottom) // 2
+                return self._to_local(mcx, mcy)
         except Exception:
-            return x - self.vx, y - self.vy
+            pass
+        lx, ly = self._to_local(global_x, global_y)
+        return max(320, min(self.sw - 320, lx)), self.sh // 2
 
     def _add_effect(self, eff: dict) -> None:
         self._active_effects.append(eff)
@@ -121,69 +147,145 @@ class MahoragaVFXOverlay:
             self._hide_if_idle()
 
     # ------------------------------------------------------------------
-    # 0. 出場動畫：十種影法術・黑影湧出＋金色法輪降臨＋「布瑠部由良由良」
+    # 0. 出場動畫：十種影法術造物包圍＋影子中以木乃伊姿態由下至上浮現＋召喚詞
+    #    召喚詞：布瑠部由良由良 → 八握劍 → 異戒神將 → 魔虛羅
     # ------------------------------------------------------------------
-    def play_entrance(self, ox: int, oy: int, on_reveal: Callable[[], None]) -> None:
-        """Anime-style Ten Shadows Mahoraga entrance: black shadow pool -> golden wheel -> pillar -> reveal."""
+    def play_entrance(
+        self,
+        ox: int,
+        oy: int,
+        on_reveal: Callable[[], None],
+        on_chant: Callable[[str], None] | None = None,
+    ) -> None:
+        """Anime Ten Shadows entrance: surrounded by shadow shikigami, rising bottom-to-top like a mummy."""
+        mcx, mcy = self._monitor_center_local(ox, oy)
         lx, ly = self._to_local(ox, oy)
+        floor_y = ly + 95
         revealed = [False]
-        wisps = [
+        triggered: set[str] = set()
+
+        chants = [
+            (0.10, "布 瑠 部 由 良 由 良", "#FFE066", "c1"),
+            (0.85, "八  握  劍", "#FFFFFF", "c2"),
+            (1.50, "異 戒 神 將", "#FFD23F", "c3"),
+            (2.15, "魔  虛  羅", "#FFF6C4", "c4"),
+        ]
+
+        # Swirling Ten Shadows ink droplets
+        ink_drops = [
             {
-                "x_off": random.uniform(-140, 140),
-                "spd": random.uniform(160, 420),
-                "sz": random.choice([8, 12, 16, 22]),
-                "col": random.choice(["#0B0812", "#1F142B", "#FFD23F", "#FFF6C4"]),
+                "x_off": random.uniform(-165, 165),
+                "spd": random.uniform(90, 260),
+                "sz": random.choice([6, 10, 14, 18]),
+                "col": random.choice(["#07050C", "#181024", "#281C38", "#FFD23F"]),
             }
-            for _ in range(42)
+            for _ in range(44)
         ]
 
         def draw(t: float, eff: dict) -> None:
             c = self.canvas
-            # 1. Pitch-black Ten Shadows liquid pool expanding on ground
+            # 1. Expanding pitch-black Ten Shadows liquid pool at Mahoraga's exact feet
             pool_p = min(1.0, t / 0.45)
-            fade = max(0.0, 1.0 - max(0.0, t - 1.55) / 0.70)
-            rx = int(175 * pool_p * (0.4 + 0.6 * fade))
-            ry = int(42 * pool_p * (0.4 + 0.6 * fade))
-            if rx > 10:
-                c.create_oval(lx - rx, ly + 72 - ry, lx + rx, ly + 72 + ry, fill="#09070F", outline="#FFD23F", width=4)
-                c.create_oval(lx - int(rx * 0.65), ly + 72 - int(ry * 0.65), lx + int(rx * 0.65), ly + 72 + int(ry * 0.65), fill="#1A1124", outline="")
+            fade = max(0.0, 1.0 - max(0.0, t - 2.75) / 0.65)
+            rx = int(195 * pool_p * (0.35 + 0.65 * fade))
+            ry = int(46 * pool_p * (0.35 + 0.65 * fade))
+            if rx > 12:
+                c.create_oval(lx - rx, floor_y - ry, lx + rx, floor_y + ry, fill="#08060D", outline="#2E1F42", width=4)
+                c.create_oval(lx - int(rx * 0.72), floor_y - int(ry * 0.72), lx + int(rx * 0.72), floor_y + int(ry * 0.72), fill="#140D20", outline="")
 
-            # 2. Rising shadow wisps & golden sparks
-            if t < 1.85:
-                for w in wisps:
-                    wx = lx + w["x_off"] * (0.5 + 0.5 * pool_p)
-                    wy = ly + 72 - w["spd"] * (t % 0.9)
+            # 2. Surrounding Ten Shadows constructs (flanking Shadow Toads + Shadow Serpent tendrils + Winged Nue!)
+            if 0.20 <= t <= 2.95:
+                s_rise = min(1.0, (t - 0.20) / 0.55) * fade
+                if s_rise > 0.08:
+                    # Left & Right flanking Shadow Toad / Shikigami silhouettes with eerie glowing white eyes
+                    for side in (-1, 1):
+                        sx = lx + side * int(135 * pool_p)
+                        sy = floor_y - int(48 * s_rise)
+                        c.create_oval(sx - 44, sy - 34, sx + 44, sy + 42, fill="#0A0712", outline="#2A1D3D", width=3)
+                        # Glowing white shikigami eyes
+                        c.create_rectangle(sx - 16, sy - 12, sx - 6, sy - 4, fill="#FFFCE6", outline="")
+                        c.create_rectangle(sx + 6, sy - 12, sx + 16, sy - 4, fill="#FFFCE6", outline="")
+                        # Rising shadow serpent/tendril arcs curving inward around Mahoraga
+                        tx1, ty1 = sx + side * 24, floor_y
+                        tx2, ty2 = sx + side * 52, floor_y - int(145 * s_rise)
+                        tx3, ty3 = lx + side * 62, floor_y - int(190 * s_rise)
+                        c.create_line(tx1, ty1, tx2, ty2, tx3, ty3, fill="#0B0814", width=16, smooth=True)
+                        c.create_line(tx1, ty1, tx2, ty2, tx3, ty3, fill="#2A1E3D", width=6, smooth=True)
+
+                    # Winged Shadow Nue silhouette hovering behind upper circle
+                    ny = floor_y - int(225 * s_rise)
+                    c.create_polygon(
+                        lx, ny + 18,
+                        lx - 135, ny - 36,
+                        lx - 75, ny + 6,
+                        lx, ny - 10,
+                        lx + 75, ny + 6,
+                        lx + 135, ny - 36,
+                        fill="#0A0712", outline="#382852", width=2,
+                    )
+
+            # 3. Mahoraga rising BOTTOM-TO-TOP from shadows in rigid mummy-shroud posture! (0.45s -> 2.65s)
+            if 0.45 <= t < 2.68:
+                rp = min(1.0, (t - 0.45) / 1.95)
+                body_h = int(195 * rp)
+                top_y = floor_y - body_h
+                bw = 44
+
+                # Rigid pale-white mummy silhouette ascending straight out of the shadow pool
+                if body_h > 10:
+                    c.create_rectangle(lx - bw, top_y + 28, lx + bw, floor_y, fill="#E8E4DC", outline="#1A1524", width=3)
+                    # Head & winged silhouette emerging at top
+                    if body_h > 42:
+                        c.create_oval(lx - 26, top_y, lx + 26, top_y + 44, fill="#F2EFE8", outline="#1A1524", width=3)
+                        # Crossed mummy-like arms folded rigidly over chest
+                        arm_y = top_y + 56
+                        if arm_y + 30 < floor_y:
+                            c.create_line(lx - 38, arm_y, lx + 38, arm_y + 26, fill="#D4CEC4", width=14)
+                            c.create_line(lx + 38, arm_y, lx - 38, arm_y + 26, fill="#EAE6DE", width=14)
+                    # Crisscrossing dark shadow bandages wrapping the ascending mummy body
+                    for by_b in range(top_y + 34, floor_y - 6, 18):
+                        c.create_line(lx - bw - 4, by_b, lx + bw + 4, by_b + 8, fill="#120B1F", width=4)
+                        c.create_line(lx + bw + 4, by_b, lx - bw - 4, by_b + 8, fill="#241638", width=2)
+
+                    # Golden Dharma Wheel rising behind the mummy head!
+                    if rp > 0.35:
+                        wy = top_y - 26
+                        w_idx = int((t * 90) % 360 // 15) % 24
+                        c.create_image(lx, wy, image=self._death_wheels[w_idx], anchor="center")
+
+            # Rising ink droplets
+            if t < 2.75:
+                for w in ink_drops:
+                    wx = lx + w["x_off"] * (0.45 + 0.55 * pool_p)
+                    wy = floor_y - w["spd"] * ((t + abs(w["x_off"]) * 0.01) % 1.0)
                     sz = max(2, int(w["sz"] * fade))
                     c.create_rectangle(wx - sz, wy - sz, wx + sz, wy + sz, fill=w["col"], outline="")
 
-            # 3. Golden light pillar & rising Dharma Wheel (0.30 - 1.15s)
-            if 0.28 <= t <= 1.25:
-                pt = (t - 0.28) / 0.97
-                pw_col = int(110 * math.sin(math.pi * pt))
-                if pw_col > 6:
-                    c.create_rectangle(lx - pw_col, 0, lx + pw_col, ly + 80, fill="#1E1404", outline="")
-                    c.create_rectangle(lx - int(pw_col * 0.55), 0, lx + int(pw_col * 0.55), ly + 80, fill="#FFD23F", outline="")
-                    c.create_rectangle(lx - int(pw_col * 0.22), 0, lx + int(pw_col * 0.22), ly + 80, fill="#FFFCE6", outline="")
+            # 4. Canonical Summoning Chants on Mahoraga's current monitor (same logic as Gojo/Sukuna!)
+            if t <= 2.95:
+                for idx, (ct0, text, col, cid) in enumerate(chants):
+                    if t >= ct0:
+                        if cid not in triggered:
+                            triggered.add(cid)
+                            if on_chant:
+                                on_chant(text)
+                        cy_ch = int(self.sh * 0.14) + idx * 54
+                        cx_ch = mcx + ((-170 if idx % 2 == 0 else 170) if idx < 3 else 0)
+                        c.create_rectangle(cx_ch - 185, cy_ch - 22, cx_ch + 185, cy_ch + 22, fill="#0D0A14", outline=col, width=3)
+                        c.create_text(cx_ch, cy_ch, text=f"『 {text} 』", font=("Microsoft JhengHei UI", 21, "bold"), fill=col)
 
-            # Reveal Mahoraga body right at the climax flash (t >= 0.85s)!
-            if t >= 0.85 and not revealed[0]:
+            # 5. Climax burst: shadow wrappings shatter -> reveal full Mahoraga right at (lx, ly)!
+            if t >= 2.65 and not revealed[0]:
                 revealed[0] = True
                 on_reveal()
 
-            if 0.85 <= t <= 1.35:
-                rt = (t - 0.85) / 0.50
-                rad = 50 + rt * 520
+            if 2.65 <= t <= 3.25:
+                rt = (t - 2.65) / 0.60
+                rad = 45 + rt * 520
                 c.create_oval(lx - rad, ly - rad, lx + rad, ly + rad, outline="#FFE066", width=max(2, int(14 * (1 - rt))))
+                c.create_oval(lx - rad * 0.65, ly - rad * 0.65, lx + rad * 0.65, ly + rad * 0.65, outline="#FFFFFF", width=max(2, int(8 * (1 - rt))))
 
-            # Iconic anime summoning banner!
-            if 0.15 <= t <= 2.15:
-                bx = max(320, min(self.sw - 320, lx))
-                by = max(110, ly - 175)
-                c.create_rectangle(bx - 300, by - 46, bx + 300, by + 46, fill="#0D0A14", outline="#FFD23F", width=4)
-                c.create_text(bx, by - 16, text="布 瑠 部 由 良 由 良", font=("Microsoft JhengHei UI", 15, "bold"), fill="#FFF6C4")
-                c.create_text(bx, by + 16, text="八握劍  異戒神將  魔虛羅", font=("Microsoft JhengHei UI", 24, "bold"), fill="#FFD23F")
-
-        self._add_effect({"start": time.perf_counter(), "duration": 2.25, "draw": draw})
+        self._add_effect({"start": time.perf_counter(), "duration": 3.35, "draw": draw})
 
     # ------------------------------------------------------------------
     # 1. 單擊：退魔之劍・劍氣 (Scales dynamically with Mahoraga's growth_scale!)

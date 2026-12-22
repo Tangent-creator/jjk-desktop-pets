@@ -14,13 +14,15 @@ from __future__ import annotations
 import argparse
 import ctypes
 import math
+import os
 import random
 import time
 import tkinter as tk
+import webbrowser
 from PIL import ImageTk
 
 from arena import ArenaLink, get_virtual_screen
-from sound import MahoragaSoundBank
+from sound import CUSTOM_DIR, MahoragaSoundBank
 from sprites import CHROMA_KEY_HEX, load_mahoraga_sprites
 from vfx import MahoragaVFXOverlay
 
@@ -147,15 +149,16 @@ class MahoragaDesktopPet:
         self.root.protocol("WM_DELETE_WINDOW", self._quit)
 
         self._build_menu()
-        # Anime-style Ten Shadows entrance animation!
+        # Anime-style Ten Shadows entrance animation right at Mahoraga's exact spawn position!
         self.root.withdraw()
-        self.sound.play("wheel_click")
+        self.sound.play("summon")
         cx0 = self.x + self.win_w // 2
         cy0 = self.y + self.pad_top + self.sprite_h // 2
 
         def _reveal() -> None:
             if not self.dead:
                 self.root.deiconify()
+                self.root.geometry(f"{self.win_w}x{self.win_h}+{self.x}+{self.y}")
                 self._lift_pet()
                 if master == "sukuna":
                     self._say("宿儺召喚！目標：五條悟！", duration=3.0, color="#FFD23F")
@@ -221,8 +224,15 @@ class MahoragaDesktopPet:
         self.menu.add_checkbutton(label="自動攻擊最近目標", variable=self.auto_attack_var)
         self.menu.add_checkbutton(label="自由散步模式", variable=self.wander_var)
         self.menu.add_checkbutton(label="開啟音效", variable=self.sound_var, command=self._toggle_sound)
+        self.menu.add_command(label="去 MyInstants 下載魔虛羅原聲", command=lambda: webbrowser.open("https://www.myinstants.com/en/search/?name=mahoraga"))
+        self.menu.add_command(label="開啟原聲資料夾 (放入 summon.wav/mp3)", command=lambda: os.startfile(CUSTOM_DIR))
+        self.menu.add_command(label="重新載入音效", command=self._reload_sound)
         self.menu.add_separator()
         self.menu.add_command(label="離開魔虛羅桌寵", command=self._quit)
+
+    def _reload_sound(self) -> None:
+        self.sound.reload()
+        self._say("音效已重新載入！", duration=1.5, color="#FFD23F")
 
     def _reset_growth(self) -> None:
         self.growth_scale = 1.0

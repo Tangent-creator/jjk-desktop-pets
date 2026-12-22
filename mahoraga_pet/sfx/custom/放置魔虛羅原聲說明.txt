@@ -1,0 +1,6 @@
+把你挑選的魔虛羅動畫原聲（支援 .wav 或 .mp3）放到這個資料夾即可自動套用：
+
+  summon.wav / summon.mp3       -> 出場召喚詞「布瑠部由良由良…」
+  wheel_click.wav / .mp3        -> 法輪轉動「喀鏘」
+  sword.wav / .mp3              -> 退魔之劍揮砍
+  death.wav / .mp3              -> 調伏消散法輪滾落

@@ -404,11 +404,11 @@ class SukunaDesktopPet:
 
         self.state = "summon"
         self._walk_target_x = None
-        self._say("布瑠部由良由良…魔虛羅！", duration=2.2, color="#FFD23F")
-        self.sound.play("domain")
+        self._say("布瑠部由良由良…八握劍 異戒神將 魔虛羅！", duration=3.4, color="#FFD23F")
 
         cx, cy = self._center_screen()
-        spawn_x = cx - 220 if cx > self.vx + 260 else cx + 220
+        # Spawn right beside Sukuna (on the side with more space)
+        spawn_x = cx - 210 if (cx - 260) >= self.vx else cx + 210
         spawn_y = cy
 
         def _spawn() -> None:
@@ -423,8 +423,9 @@ class SukunaDesktopPet:
             except Exception:
                 pass
 
-        self.root.after(420, _spawn)
-        self._schedule_pose_reset(1450)
+        self.root.after(120, _spawn)
+        # Hold Sukuna's stacked-fist summoning pose until Mahoraga's full 3.35s entrance animation completes!
+        self._schedule_pose_reset(3550)
 
     def trigger_world_slash(self) -> None:
         if self.busy or time.perf_counter() < self._blob_until:
