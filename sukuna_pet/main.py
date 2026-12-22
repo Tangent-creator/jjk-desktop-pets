@@ -427,8 +427,10 @@ class SukunaDesktopPet:
         self.state = "domain"
 
         # If Gojo is alive and this isn't already a counter-clash, initiate a 4:6 Domain Clash!
-        if clash is None:
+        is_initiator = clash is None
+        if is_initiator:
             clash = self.arena.start_domain_clash()
+            open_yuai_dj_youtube()
 
         is_clash = clash is not None
         sukuna_wins = bool(is_clash and clash.get("winner") == "sukuna")

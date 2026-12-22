@@ -427,8 +427,10 @@ class GojoDesktopPet:
         self.state = "void"
 
         # If both pets are alive and this isn't already a counter-clash, initiate a 4:6 Domain Clash!
-        if clash is None:
+        is_initiator = clash is None
+        if is_initiator:
             clash = self.arena.start_domain_clash()
+            open_yuai_dj_youtube()
 
         is_clash = clash is not None
         self._say("領域對決・無量空處！" if is_clash else "領域展開・無量空處", duration=2.6, color="#33E6FF")
