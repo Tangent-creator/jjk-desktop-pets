@@ -26,11 +26,18 @@ from vfx import VFXOverlay
 
 
 def _enable_dpi_awareness() -> None:
+    """Enable Per-Monitor DPI Awareness v2 so multi-monitor mixed DPI (e.g. 125% + 150%) aligns 1:1."""
     try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # PROCESS_PER_MONITOR_DPI_AWARE
     except Exception:
         try:
-            ctypes.windll.user32.SetProcessDPIAware()
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:
             pass
 
@@ -216,7 +223,12 @@ class SukunaDesktopPet:
         self.speech_color = color
 
     def _center_screen(self) -> tuple[int, int]:
-        return (self.x + self.win_w // 2, self.y + self.pad_top + self.sprite_h // 2)
+        try:
+            rx = self.root.winfo_rootx()
+            ry = self.root.winfo_rooty()
+            return (rx + self.win_w // 2, ry + self.pad_top + self.sprite_h // 2)
+        except Exception:
+            return (self.x + self.win_w // 2, self.y + self.pad_top + self.sprite_h // 2)
 
     # ------------------------------------------------------------------
     # Input Gesture Handling: Single-Click / Double-Click / Long-Press / Drag

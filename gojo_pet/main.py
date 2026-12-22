@@ -26,11 +26,17 @@ from vfx import GojoVFXOverlay
 
 
 def _enable_dpi_awareness() -> None:
+    """Enable Per-Monitor DPI Awareness v2 so multi-monitor mixed DPI (e.g. 125% + 150%) aligns 1:1."""
     try:
-        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
         try:
-            ctypes.windll.user32.SetProcessDPIAware()
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:
             pass
 
@@ -209,7 +215,12 @@ class GojoDesktopPet:
         self.speech_color = color
 
     def _center_screen(self) -> tuple[int, int]:
-        return (self.x + self.win_w // 2, self.y + self.pad_top + self.sprite_h // 2)
+        try:
+            rx = self.root.winfo_rootx()
+            ry = self.root.winfo_rooty()
+            return (rx + self.win_w // 2, ry + self.pad_top + self.sprite_h // 2)
+        except Exception:
+            return (self.x + self.win_w // 2, self.y + self.pad_top + self.sprite_h // 2)
 
     def _random_target(self, margin_x: int = 180, margin_y: int = 160) -> tuple[int, int]:
         return (
@@ -501,10 +512,10 @@ class GojoDesktopPet:
             self._enter_defeat_form()
             return
 
-        # Passive Infinity (無下限): 50% block Sukuna's 解/捌, 50% take hit with 2s bleed!
+        # Passive Infinity (無下限): 67% block Sukuna's 解/捌, 33% take hit with 2s bleed!
         slash_skill = self.arena.poll_slash_hit()
         if slash_skill is not None and not self._is_defeated():
-            if random.random() < 0.50:
+            if random.random() < 0.67:
                 self.vfx.play_infinity_barrier(self._center_screen, duration=1.15)
                 self._say(random.choice(["無下限！碰不到我喔～", "沒用的，無限就在這裡！"]), duration=1.6, color="#5CEEFF")
             else:

@@ -127,7 +127,10 @@ class GojoVFXOverlay:
     # 1. 單擊：術式順轉「蒼」(Blue) — Cyan gravitational vortex & implosion
     # ------------------------------------------------------------------
     def _to_local(self, x: int, y: int) -> tuple[int, int]:
-        return x - self.vx, y - self.vy
+        try:
+            return x - self.canvas.winfo_rootx(), y - self.canvas.winfo_rooty()
+        except Exception:
+            return x - self.vx, y - self.vy
 
     def play_blue(self, ox: int, oy: int, tx: int, ty: int) -> None:
         ox, oy = self._to_local(ox, oy)
